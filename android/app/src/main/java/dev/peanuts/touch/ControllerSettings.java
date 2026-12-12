@@ -23,13 +23,21 @@ public final class ControllerSettings {
     public static final int[] GRID_SIZES = {8, 12, 16, 24, 32};
     /** Swipe sensitivity ("swipe", 0.25 to 3): how far a swipe of the right stick in Swipe mode tilts it (StickFloat.swipe) */
     public static final float SWIPE = 1f;
+    /** Left / Right stick sensitivity ("stick_l_sens" / "stick_r_sens", 0.5 to 2.5): scales stick travel (left defaults to 1.50 for light ~7.5mm mobile throw) */
+    public static final float STICK_SENS = 1.25f, STICK_L_SENS = 1.50f;
+    /** Left stick anti-deadzone ("stick_l_adz", 0 to 0.30, default 0.15): clears Switch left-stick deadzones so movement responds lightly */
+    public static final float STICK_L_ADZ = 0.15f;
+    /** Left stick dynamic follow ("stick_l_follow"): in Floating/Hidden mode, anchor glides behind thumb past full tilt so direction reversals never feel sticky */
+    public static final boolean STICK_L_FOLLOW = true;
+    /** Right stick / Swipe camera anti-deadzone ("stick_r_adz", 0 to 0.35, default 0.18): clears game software deadzones like Zelda BotW (~18%) */
+    public static final float STICK_R_ADZ = 0.18f;
     /** Spacing and offset: each of the four (pref spacing_x, spacing_y, offset_x, offset_y + "@landscape" or "@portrait") is -20 to 20 % of the view */
     public static final int SHIFT_MAX = 20;
     public static final String[] SHIFTS = {"spacing_x", "spacing_y", "offset_x", "offset_y"};
 
     /** The settings a game can have of its own (the game page's On-screen controller, the quick menu in a game): Show, the show / hide button, Hide after no
      *  touch, Size, Opacity, Fit to screen, Vibrate, Touch beside the buttons, Left stick, Right stick and Swipe sensitivity */
-    public static final String[] PER_GAME = {"mode", "button", "hide_after", "scale", "opacity", "fit", "haptics", "beside", "stick_l", "stick_r", "swipe"};
+    public static final String[] PER_GAME = {"mode", "button", "hide_after", "scale", "opacity", "fit", "haptics", "beside", "stick_l", "stick_r", "stick_l_sens", "stick_l_adz", "stick_l_follow", "stick_r_sens", "stick_r_adz", "swipe"};
 
     /** A setting's pref for one game ("<key>@<title ID>"), or for every game without a title ID */
     public static String gameKey(String key, String titleId) { return titleId == null ? key : key + "@" + titleId; }

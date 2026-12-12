@@ -52,6 +52,21 @@ static inline unsigned asp_fmov_imm8(double shape) {
     }
   return best;
 }
+// Smallest positive FMOV immediate >= target (used for narrow-screen UI zoom-out so horizontal HUD edges never clip)
+static inline unsigned asp_fmov_imm8_ge(double target) {
+  unsigned best = 0x3f;   // 31.0 (largest positive FMOV immediate)
+  double best_v = asp_fmov_value(best);
+  for (unsigned r = 0; r < 8; r++)
+    for (unsigned m = 0; m < 16; m++) {
+      unsigned imm8 = ((r & 4) ? 0 : 0x40) | ((r & 3) << 4) | m;
+      double v = asp_fmov_value(imm8);
+      if (v >= target - 1e-9 && v < best_v) {
+        best = imm8;
+        best_v = v;
+      }
+    }
+  return best;
+}
 // The word a row writes for the shape, from the word it expects; 0 when the expected word is not what the kind takes
 static inline int asp_word(const struct asp_row *r, double shape, uint32_t *out) {
   if (r->kind == 'r') {
@@ -175,8 +190,24 @@ static inline int asp_plan_apply(const struct asp_plan *plan, uint8_t *image, ui
     if (!asp_word(r, shape, &words[i]))
       return -3;
   }
-  for (unsigned i = 0; i < plan->n; i++)
-    memcpy(image + plan->row[i].off, &words[i], 4);
+  for (unsigned i = 0; i < plan->n; i++) {
+    const struct asp_row *r = &plan->row[i];
+    memcpy(image + r->off, &words[i], 4);
+    // On narrow shapes (< 16:9), BotW's perspective UI setup (fdiv s3,s9,s10 preceded by fmul s10,s2,s0; fmul s9,s1,s0)
+    // zooms the UI camera back so the 1280-wide layout fits horizontally without clipping left/right HUD elements.
+    if (r->kind == 'f' && r->expected == 0x1e2a1923u && shape < ASP_K169 && r->off >= 0x10) {
+      uint32_t p0, p1;
+      memcpy(&p0, image + r->off - 0x10, 4);
+      memcpy(&p1, image + r->off - 0x0c, 4);
+      if (p0 == 0x1e20084au && p1 == 0x1e200829u) {
+        double aw = asp_fmov_value(asp_fmov_imm8(shape));
+        uint32_t w0 = 0x1e201009u | ((uint32_t)asp_fmov_imm8_ge(0.5 * ASP_K169 / aw) << 13);   // fmov s9, #<scale>
+        uint32_t w1 = 0x1e29084au;                                                              // fmul s10, s2, s9
+        memcpy(image + r->off - 0x10, &w0, 4);
+        memcpy(image + r->off - 0x0c, &w1, 4);
+      }
+    }
+  }
   return (int)plan->n;
 }
 #endif

@@ -348,6 +348,7 @@ final class SidePanel extends FrameLayout {
         look(box, PanelLook.textScale(Prefs.panelText(act)), PanelLook.rowPx(size, dp));
         dev.peanuts.ui.PanelPolish.apply(box);   // PEANUTS: the panel's segmented choices, headings, notes and buttons
         InGamePanel.laid(this, box, tab);   // PEANUTS: what moved to the game menu (Pause, Stop, Back to the game, Button mapping); a new tab fades in
+        dev.peanuts.ui.HelpVi.attachQuickMenu(act, box);
     }
     private static void look(View v, float text, int row) {
         if (v instanceof TextView) {
@@ -491,6 +492,15 @@ final class SidePanel extends FrameLayout {
             box.addView(hold);
         }
         fpsNow = note("");
+        android.widget.CheckBox cool = new android.widget.CheckBox(act);
+        cool.setText("Cool mode (less heat & power)");
+        cool.setChecked(Prefs.coolMode(act, game()));
+        cool.setOnCheckedChangeListener((b, on) -> {
+            if (act instanceof GameActivity) ((GameActivity) act).setCoolMode(on);
+            else Prefs.coolMode(act, game(), on);
+        });
+        box.addView(cool);
+        note("Cuts encoder spin-wait, avoids mid-pass tile splits at 30 fps, and enables ADPF power efficiency. Applies live.");
         boolean simple = Prefs.simpleRes(act, game());   // a game with Resolution presets, tester rows off: no Upscaler or Dynamic resolution here (Settings › Help › Tester settings)
         if (!simple && (Prefs.dlssGame(game()) || GameUpscaler.shown(act, game()))) {   // right under the frame rate cap: the Upscaler (the game's own upscaler and the window's scaling to the screen), for games whose network it replaces; for a game on the DLSS stand-in (no network to replace), the stand-in's modes with Motion clarity / sharpness
             GameUpscaler.rows(act, game(), box);
@@ -692,22 +702,23 @@ final class SidePanel extends FrameLayout {
                 : "Applies at the next start (the same setting as Game settings › Game resolution).");
     }
 
-    /** Picture: Fit / Stretch and the size (GameActivity.picture: live through DM_CTL, kept for this game), then the position on this screen (TouchControls) */
+    /** Picture: simplified 2-choice Fit / Fill (Fit returns cleanly to 16:9; Fill picks Screen shape where supported else live Stretch), custom Aspect ratio presets, size, and position */
     private void picture() {
         head("Picture");
         GameActivity ga = act instanceof GameActivity ? (GameActivity) act : null;
         boolean live = ga != null && ga.live();
-        boolean st = live ? ga.runStretch() : Prefs.stretch(act, game());   // what the game shows now (an env.txt line may have set it), else what the next start uses
+        int fm = live ? ga.runFitMode() : Prefs.displayMode(act, game());   // 0 Fit, 1 Stretch
         int sz = live ? ga.runPictureSize() : Prefs.pictureSize(act, game());
         RadioGroup fit = new RadioGroup(act);
         fit.setOrientation(RadioGroup.HORIZONTAL);
-        String noFill = GameSettings.noFill(act, game());   // null for a game that can fill, else the line that says why Fill is not offered
-        boolean canFill = noFill == null;   // PEANUTS: Display > Fill for a game whose view follows the screen's shape (GameSettings.fillable)
-        boolean fillRun = ga != null && ga.runFill();   // PEANUTS: whether this run started with Fill
-        String[] names = canFill ? new String[] {"Fit", "Stretch", "Fill"} : new String[] {"Fit", "Stretch"};   // PEANUTS: Fill
+        String noFill = GameSettings.noFill(act, game());   // null for a game with built-in aspect support
+        boolean canFill = noFill == null;
+        String[] names = {"Fit", "Fill"};
         for (int i = 0; i < names.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_FIT + i); b.setText(names[i]); fit.addView(b); }
-        fit.check(ID_FIT + (canFill && GameSettings.filling(act, game()) ? 2 : st ? 1 : 0));   // PEANUTS: Fill
+        boolean isFill = ScreenShape.CHOICE.equals(Prefs.aspect(act, game())) || fm == 1;
+        fit.check(ID_FIT + (isFill ? 1 : 0));
         box.addView(fit);
+        note("Fit: 16:9 chuẩn gốc, không méo chữ/menu · Fill: tràn kín màn hình.");
         TextView sl = new TextView(act);
         SeekBar ss = new SeekBar(act);
         ss.setMax(PictureFit.steps());
@@ -715,37 +726,115 @@ final class SidePanel extends FrameLayout {
         ss.setKeyProgressIncrement(1);   // the D-pad's left / right: 5 % a press
         Runnable label = () -> sl.setText("Size " + PictureFit.sizeOfStep(ss.getProgress()) + " %" + (ss.getProgress() == PictureFit.steps() ? " (full)" : ""));
         label.run();
-        Runnable send = () -> { if (ga != null) ga.picture(fit.getCheckedRadioButtonId() == ID_FIT + 1, PictureFit.sizeOfStep(ss.getProgress())); };
-        // PEANUTS begin: Fill is kept at once and applies at the next start (the game's own shape number is set before its code is sealed: aspect_plan.h);
-        // Fit and Stretch after Fill clear it. One line says when this run and the stored choice differ
+        // PEANUTS begin: Aspect ratio presets apply cleanly at the next start so the running frame never skews unexpectedly.
+        String startAspect = ga != null ? ga.runAspect() : Prefs.aspect(act, game());
+        float dp = getResources().getDisplayMetrics().density;
         TextView fillNow = new TextView(act);
+        fillNow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        fillNow.setTextColor(0xFFFFE082);
+        fillNow.setLineSpacing(0, 1.15f);
+        android.graphics.drawable.GradientDrawable bannerBg = new android.graphics.drawable.GradientDrawable();
+        bannerBg.setColor(0x2EFFD54F);
+        bannerBg.setStroke(Math.max(1, Math.round(dp)), 0xAAFFD54F);
+        bannerBg.setCornerRadius(8 * dp);
+        fillNow.setBackground(bannerBg);
+        fillNow.setPadding(Math.round(10 * dp), Math.round(8 * dp), Math.round(10 * dp), Math.round(8 * dp));
+        LinearLayout.LayoutParams bannerLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bannerLp.topMargin = Math.round(6 * dp);
+        bannerLp.bottomMargin = Math.round(4 * dp);
+        fillNow.setLayoutParams(bannerLp);
+
+        Button aspBtn = new Button(act);
+        Runnable aspText = () -> aspBtn.setText("Aspect ratio: " + GameSettings.aspectLabel(act, game()));
         Runnable fillNote = () -> {
-            boolean want = canFill && GameSettings.filling(act, game());
-            fillNow.setVisibility(canFill && want != fillRun ? VISIBLE : GONE);
-            fillNow.setText(want ? "Restart the game to apply Fill." : "Restart the game to leave Fill.");
-        };
-        fit.setOnCheckedChangeListener((g, id) -> {
-            if (canFill) {
-                if (id == ID_FIT + 2) Prefs.aspect(act, game(), ScreenShape.CHOICE);
-                else if (GameSettings.filling(act, game())) Prefs.aspect(act, game(), null);
-                fillNote.run();
+            String curAsp = Prefs.aspect(act, game());
+            boolean aspDiff = !java.util.Objects.equals(curAsp, startAspect);
+            if (aspDiff) {
+                fillNow.setVisibility(VISIBLE);
+                if (curAsp == null)
+                    fillNow.setText("Đã chọn Fit (16:9 gốc). Hãy bấm Stop rồi mở lại game để khôi phục tỉ lệ chuẩn.");
+                else if (ScreenShape.CHOICE.equals(curAsp))
+                    fillNow.setText("Đã chọn Fill (tràn màn hình). Hãy bấm Stop rồi mở lại game để áp dụng. Lưu ý: menu, chữ, icon và bản đồ 2D có thể bị kéo giãn nếu chưa cài mod UI ngoài.");
+                else
+                    fillNow.setText("Đã chọn tỉ lệ " + GameSettings.aspectLabel(act, game()) + ". Hãy bấm Stop rồi mở lại game để áp dụng. Lưu ý: menu, chữ, icon và bản đồ 2D có thể bị kéo giãn nếu chưa cài mod UI ngoài.");
+            } else {
+                fillNow.setVisibility(GONE);
             }
-            send.run();
+        };
+        boolean[] syncing = {false};
+        fit.setOnCheckedChangeListener((g, id) -> {
+            if (syncing[0]) return;
+            int pick = id - ID_FIT;
+            int curSz = PictureFit.sizeOfStep(ss.getProgress());
+            if (pick == 0) {   // Fit: return cleanly to native 16:9 without stretch
+                if (ga != null) {
+                    ga.setPictureAspect(null);
+                    ga.picture(0, curSz);
+                } else {
+                    Prefs.aspect(act, game(), null);
+                    Prefs.stretch(act, game(), false);
+                    Prefs.crop(act, game(), false);
+                }
+            } else {   // Fill: Screen shape where supported, else immediate Stretch
+                if (canFill) {
+                    if (ga != null) ga.setPictureAspect(ScreenShape.CHOICE);
+                    else {
+                        Prefs.aspect(act, game(), ScreenShape.CHOICE);
+                        Prefs.stretch(act, game(), false);
+                        Prefs.crop(act, game(), false);
+                    }
+                } else {
+                    if (ga != null) ga.picture(1, curSz);
+                    else { Prefs.stretch(act, game(), true); Prefs.crop(act, game(), false); }
+                }
+            }
+            aspText.run();
+            fillNote.run();
         });
         // PEANUTS end
         ss.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar b, int v, boolean user) { label.run(); send.run(); }
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
+                label.run();
+                if (ga != null) ga.picture(ga.runFitMode(), PictureFit.sizeOfStep(ss.getProgress()));
+            }
             @Override public void onStartTrackingTouch(SeekBar b) {}
             @Override public void onStopTrackingTouch(SeekBar b) {}
         });
-        if (canFill) { box.addView(fillNow); fillNote.run(); }   // PEANUTS: Fill's restart line, under the three choices
-        else note(noFill);   // where Fill is not offered, one line under Fit and Stretch says so (#362)
         box.addView(sl);
         box.addView(ss);
-        if (canFill) note("Fill makes the game draw for this screen's shape, so nothing is stretched and there are no bars: from the next start."
-                + (Profile.of(game()).aspectUntested ? " Untested on this game: it may look wrong or not start; pick Fit to go back." : ""));   // PEANUTS
-        note(dev.peanuts.smooth.DevView.panel(act, live ? "Fit keeps the game's shape, Stretch fills the screen; below 100 % the picture is smaller, with black around it. Applies now, kept for this game."
-                : "Applies at the next start (this run takes no live changes: DM_CTL is off)."));   // PEANUTS: Developer view off: player words (DevView.panel)
+        // Aspect ratio presets (16:9, Screen shape, 21:9, 20:9, 16:10, 4:3, 10:9, 1:1; applies at next start)
+        aspText.run();
+        aspBtn.setOnClickListener(v -> {
+            java.util.List<String> as = GameSettings.aspects(Profile.of(game()));
+            String[] aLabels = new String[as.size() + 1];
+            aLabels[0] = "16:9 (Default)";
+            for (int k = 0; k < as.size(); k++) {
+                String it = as.get(k);
+                aLabels[k + 1] = ScreenShape.CHOICE.equals(it)
+                        ? "Screen shape (theo tỉ lệ màn máy)"
+                        : ScreenShape.presetLabel(it);
+            }
+            String cur = Prefs.aspect(act, game());
+            int checked = cur == null ? 0 : Math.max(0, as.indexOf(cur) + 1);
+            new dev.peanuts.ui.Sheet(act).setTitle("Aspect ratio").setSingleChoiceItems(aLabels, checked, (d, w) -> {
+                String chosen = w == 0 ? null : as.get(w - 1);
+                if (ga != null) ga.setPictureAspect(chosen);
+                else {
+                    Prefs.aspect(act, game(), chosen);
+                    Prefs.stretch(act, game(), false);
+                    Prefs.crop(act, game(), false);
+                }
+                syncing[0] = true;
+                fit.check(ID_FIT + (ScreenShape.CHOICE.equals(chosen) ? 1 : 0));
+                syncing[0] = false;
+                aspText.run();
+                fillNote.run();
+                d.dismiss();
+            }).setNegativeButton("Cancel", null).show();
+        });
+        box.addView(aspBtn);
+        box.addView(fillNow); fillNote.run();
+        if (canFill && Profile.of(game()).aspectUntested) note("Tỉ lệ màn hình chưa được kiểm thử kỹ trên game này: nếu bị lỗi hình hãy chọn lại Fit và mở lại game.");
         rows.position(box);
     }
 

@@ -873,7 +873,10 @@ static void aspect_apply_plan(module_t *m) {
     uint64_t original=m->fpslocker_code_off?m->fpslocker_code_off:m->size;
     n=asp_plan_apply(&p,m->base,original,shape);
     if (n<0) die("Aspect plan for %s failed its expected-word/bounds/width check (%d); nothing written",m->build_id,n);
-    for (unsigned i=0;i<p.n;i++) if (p.row[i].off<m->text_end) plat_icache_invalidate(m->base+p.row[i].off,4);
+    for (unsigned i=0;i<p.n;i++) if (p.row[i].off<m->text_end) {
+        uint64_t lo=p.row[i].kind=='f' && p.row[i].expected==0x1e2a1923u && p.row[i].off>=0x10 ? p.row[i].off-0x10 : p.row[i].off;
+        plat_icache_invalidate(m->base+lo,(size_t)(p.row[i].off+4-lo));
+    }
     LOG("%s: aspect plan: %d words for the %.4f picture (restart to change)",m->name,n,shape);
 }
 static void fpslocker_apply_plan(module_t *m) {

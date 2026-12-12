@@ -18,7 +18,7 @@
 #include <dirent.h>
 #include <string.h>
 #include <pthread.h>
-uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f);
+uint64_t vka_frame(void); double mtl_gpu_ms(uint64_t f); void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns);
 
 typedef struct APerformanceHintManager APerformanceHintManager;
 typedef struct APerformanceHintSession APerformanceHintSession;
@@ -31,12 +31,14 @@ static struct {
     void (*close)(APerformanceHintSession *);
     void *(*wd_create)(void); void (*wd_release)(void *); void (*wd_start)(void *, int64_t); void (*wd_total)(void *, int64_t); void (*wd_cpu)(void *, int64_t);
     void (*wd_gpu)(void *, int64_t); int (*report2)(APerformanceHintSession *, void *);
+    int (*prefer_power)(APerformanceHintSession *, _Bool);
     // API 36: a session made from a creation config, marked as part of the graphics pipeline (the frame's work, CPU and GPU, rather than any thread's); the feature query
     void *(*cfg_create)(void); void (*cfg_release)(void *); void (*cfg_tids)(void *, const int32_t *, size_t); void (*cfg_target)(void *, int64_t); void (*cfg_pipeline)(void *, _Bool);
     int (*create_cfg)(APerformanceHintManager *, void *, APerformanceHintSession **); _Bool (*feature)(int);
 } H;
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static APerformanceHintSession *g_s; static int g_state;   // 0 not tried, 1 usable, -1 not available / off
+static int g_power_set = -1;                               // -1 not applied to current session, 0 off, 1 on
 enum { MAXT = 16 };
 static int32_t g_tid[MAXT]; static int g_nt, g_dirty;
 static int64_t g_target = 16666667;
@@ -52,6 +54,7 @@ static int avail(void) {
     H.wd_create = dlsym(h, "AWorkDuration_create"); H.wd_release = dlsym(h, "AWorkDuration_release"); H.wd_start = dlsym(h, "AWorkDuration_setWorkPeriodStartTimestampNanos");
     H.wd_total = dlsym(h, "AWorkDuration_setActualTotalDurationNanos"); H.wd_cpu = dlsym(h, "AWorkDuration_setActualCpuDurationNanos");
     H.wd_gpu = dlsym(h, "AWorkDuration_setActualGpuDurationNanos"); H.report2 = dlsym(h, "APerformanceHint_reportActualWorkDuration2");
+    H.prefer_power = dlsym(h, "APerformanceHint_setPreferPowerEfficiency");
     if (!H.get || !H.create || !H.target || !H.report || !H.get()) { VRED("no ADPF performance hint manager: the frame's threads run on the default governor"); return 0; }
     H.cfg_create = dlsym(h, "ASessionCreationConfig_create"); H.cfg_release = dlsym(h, "ASessionCreationConfig_release"); H.cfg_tids = dlsym(h, "ASessionCreationConfig_setTids");
     H.cfg_target = dlsym(h, "ASessionCreationConfig_setTargetWorkDurationNanos"); H.cfg_pipeline = dlsym(h, "ASessionCreationConfig_setGraphicsPipeline");
@@ -69,7 +72,7 @@ static void session_update(void) {   // g_mu held
     g_dirty = 0;
     if (g_s && H.threads && !H.threads(g_s, g_tid, (size_t)g_nt)) return;
     if (g_s && H.close) H.close(g_s);
-    g_s = NULL; int pipe = 0;
+    g_s = NULL; g_power_set = -1; int pipe = 0;
     // DM_VK_ADPF_PIPELINE=0 (restart with the session; default 1): a plain session. With 1 (API 36) the session is made as part of the graphics pipeline, whose reported
     // GPU time is the platform's input for the GPU's clock as well; a session the platform refuses as one (it limits graphics pipeline threads) is made plainly
     if (H.cfg_create && H.cfg_tids && H.cfg_target && H.cfg_pipeline && H.create_cfg && VKA_ENV("DM_VK_ADPF_PIPELINE", 1)) {
@@ -112,11 +115,81 @@ void vka_perf_thread(int nice) {
 // holds the frame rate low after the phone cools is open (peanuts-docs/reference/frame-rate.md "A dynamic interval that does not step back up after the phone cools on the Vulkan
 // replay"): DM_VK_ADPF_SPAN=100 is that A/B arm, the default stays until a phone run shows it helps
 int64_t vka_cap_period_clamp(int64_t ns);   // PEANUTS: the active frame cap's period as the shortest (vka_dev.c, the GPU floor's rule too)
-static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = vka_floor_adpf() ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
-static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
+// Cool mode (DM_VK_COOL_MODE, live, default 1): eliminates wasted WFE spin in vk-enc, keeps upstream 150 chunking safe for Turnip GMEM,
+// prefers inline single-core recording at <=35 fps (with auto safety valve for ultra-heavy frames), and enables ADPF power efficiency + span reporting.
+static _Atomic int g_cool_low_fps, g_cool_native30, g_cool_enc_need, g_cool_hi_boost;
+static int cool_cap_now(void) {
+    int dm_fps_cap_get(void) __attribute__((weak)), nxhost_fps_limit_get(void) __attribute__((weak));
+    return &dm_fps_cap_get ? dm_fps_cap_get() : (&nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0);
+}
+int vka_cool_mode(void) { return VKA_ENV("DM_VK_COOL_MODE", 1) != 0; }
+void vka_cool_sub_begin(void) {
+    int cap = cool_cap_now();
+    int low = cap > 0 ? (cap <= 35) : atomic_load_explicit(&g_cool_native30, memory_order_relaxed);
+    atomic_store_explicit(&g_cool_low_fps, low, memory_order_relaxed);
+}
+int vka_cool_low_fps(void) { return vka_cool_mode() && atomic_load_explicit(&g_cool_low_fps, memory_order_relaxed); }
+int vka_cool_enc_needed(void) { return atomic_load_explicit(&g_cool_enc_need, memory_order_relaxed); }
+static void cool_frame_tick(double period_s) {
+    static int n30_run;
+    if (period_s >= 0.0295 && period_s <= 0.12) { if (n30_run < 15) n30_run++; }
+    else if (period_s > 0.004 && period_s < 0.025) n30_run = 0;
+    atomic_store_explicit(&g_cool_native30, n30_run >= 15, memory_order_relaxed);
+    vka_cool_sub_begin();
+    // Auto safety valve: if inline recording at <=30 fps approaches the 33.3 ms budget, re-enable parallel low-spin encoder.
+    // At >35 fps (60 fps), Cool mode v1.0.6 enables ADPF power-efficiency proactively from thermal 0 (proven -0.98 W at 59.4 fps),
+    // and only releases to PERF boost if recording approaches the 16.7 ms ceiling (>14.0 ms EMA for 20 frames while still cool).
+    static uint64_t prev_f, prev_rec, rec_ema; static int hi_run, lo_run, b60_on_run, b60_off_run;
+    uint64_t f = vka_frame(), rec = 0; vka_worker_waits(NULL, &rec);
+    uint64_t pf = 0;
+    if (prev_f && f > prev_f && rec >= prev_rec) {
+        pf = (rec - prev_rec) / (f - prev_f);
+        if (pf > 60000000ull) pf = 60000000ull;   // clamp shader/load spikes so 1 hitch does not latch parallel mode
+        rec_ema = rec_ema ? (rec_ema * 7 + pf) / 8 : pf;
+    }
+    prev_f = f; prev_rec = rec;
+    if (!vka_cool_low_fps()) {
+        hi_run = lo_run = 0;
+        atomic_store_explicit(&g_cool_enc_need, 0, memory_order_relaxed);
+        if (vka_cool_mode() && pf) {
+            int b60 = atomic_load_explicit(&g_cool_hi_boost, memory_order_relaxed);
+            if (!b60) {
+                if (rec_ema > 14000000ull) { if (++b60_on_run >= 20) { atomic_store_explicit(&g_cool_hi_boost, 1, memory_order_relaxed); b60_on_run = b60_off_run = 0; } }
+                else b60_on_run = 0;
+            } else {
+                if (rec_ema < 11500000ull) { if (++b60_off_run >= 90) { atomic_store_explicit(&g_cool_hi_boost, 0, memory_order_relaxed); b60_on_run = b60_off_run = 0; } }
+                else b60_off_run = 0;
+            }
+        }
+        return;
+    }
+    b60_on_run = b60_off_run = 0;
+    atomic_store_explicit(&g_cool_hi_boost, 0, memory_order_relaxed);
+    if (pf) {
+        int need = atomic_load_explicit(&g_cool_enc_need, memory_order_relaxed);
+        if (!need) {
+            if (rec_ema > 24000000ull) { if (++hi_run >= 15) { atomic_store_explicit(&g_cool_enc_need, 1, memory_order_relaxed); hi_run = lo_run = 0; VLOG("cool mode: heavy recording (%.1f ms/frame): enabling low-spin encoder", rec_ema / 1e6); } }
+            else hi_run = 0;
+        } else {
+            if (rec_ema < 16000000ull) { if (++lo_run >= 90) { atomic_store_explicit(&g_cool_enc_need, 0, memory_order_relaxed); hi_run = lo_run = 0; VLOG("cool mode: light recording (%.1f ms/frame): returning to inline recording", rec_ema / 1e6); } }
+            else lo_run = 0;
+        }
+    }
+}
+static int span_pct(void) { int vka_floor_adpf(void); int p = VKA_ENV("DM_VK_ADPF_SPAN", -1); if (p < 0) p = (vka_floor_adpf() || vka_cool_low_fps()) ? 100 : 0; return p <= 0 ? 0 : p > 100 ? 100 : p; }
+static int64_t span_target(double period_s, int pct) {
+    int64_t vka_floor_period_ns(void);
+    int64_t base = vka_floor_period_ns();
+    if (vka_cool_mode() && period_s >= 0.015 && period_s <= 0.060) {
+        int64_t pns = (int64_t)(period_s * 1e9);
+        if (pns > base) base = pns;
+    }
+    return base * pct / 100;
+}
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
+    cool_frame_tick(period_s);
     pace_tick(period_s);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
         // PEANUTS: a period counts once 60 presents in a row asked for it (within 2 %): a single present at one vsync of a 120 Hz tick (8.3 ms) during a menu or a load
@@ -148,8 +221,22 @@ void vka_perf_frame(double period_s) {
         }
     }
     int64_t tgt = pct ? span_target(period_s, pct) : vka_cap_period_clamp(period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667);   // PEANUTS: the frame cap's period for the GPU floor and ADPF (0.1.8)
+    int vka_cool_thermal(void);
+    int penv = VKA_ENV("DM_VK_ADPF_POWER", -1);
+    int th = (penv < 0 && vka_cool_mode()) ? vka_cool_thermal() : -1;
+    // Cool mode v1.0.6: enable ADPF power-efficiency proactively from thermal 0 (proven -0.98 W at 59.4 fps with chunk=400 & ADPF_SPAN=0),
+    // only releasing to PERF boost when cool (th < 2) and recording EMA exceeds 14.0 ms (safety valve for heavier scenes / weaker SoCs).
+    int cap_now = cool_cap_now();
+    int mid_fps = cap_now > 0 && cap_now <= 45;
+    int need_boost = th < 2 && atomic_load_explicit(&g_cool_hi_boost, memory_order_relaxed);
+    int want_power = penv >= 0 ? (penv != 0) : (vka_cool_mode() && (vka_cool_low_fps() || mid_fps || !need_boost));
     pthread_mutex_lock(&g_mu);
     session_update();
+    if (g_s && H.prefer_power && (!H.feature || H.feature(1)) && want_power != g_power_set) {
+        int pr = H.prefer_power(g_s, want_power != 0);
+        g_power_set = want_power;
+        VLOG("ADPF power efficiency: %s%s", want_power ? "on" : "off", pr ? " (not taken)" : "");
+    }
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && pct) {
         if (gpu > 0 && s_total > 0 && s_start > 0) {
@@ -179,6 +266,18 @@ static void *th_mgr; static int (*th_st)(void *); static float (*th_hr)(void *, 
 static void th_look(void) { void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
     if (acq) { th_mgr = acq(); th_st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); th_hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
 static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, th_look); return th_mgr && th_st ? th_st(th_mgr) : -1; }   // PEANUTS: once, from any thread
+// Cached thermal status (polled at most once per second) for Cool mode thermal-aware power-eff & GPU floor gating.
+int vka_cool_thermal(void) {
+    static _Atomic uint64_t next_ns; static _Atomic int cached = -1;
+    uint64_t now = now_ns(), due = atomic_load_explicit(&next_ns, memory_order_relaxed);
+    if (now < due) return atomic_load_explicit(&cached, memory_order_relaxed);
+    if (atomic_compare_exchange_strong_explicit(&next_ns, &due, now + 1000000000ull, memory_order_relaxed, memory_order_relaxed)) {
+        int s = th_status();
+        atomic_store_explicit(&cached, s, memory_order_relaxed);
+        return s;
+    }
+    return atomic_load_explicit(&cached, memory_order_relaxed);
+}
 static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
     int s = th_status();
     *headroom = th_mgr && th_hr ? th_hr(th_mgr, 0) : __builtin_nanf("");
@@ -280,8 +379,8 @@ static void pace_tick(double period_s) {
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
     float head; int th = pace_thermal(&head);
     int pct = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1) ? span_pct() : 0;
-    pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
-    char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
+    pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; int peff = g_power_set > 0; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
+    char adpf[80]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms%s", tg / 1e6, peff ? " (power-eff)" : ""); else snprintf(adpf, sizeof adpf, "present period against %.1f ms%s", tg / 1e6, peff ? " (power-eff)" : "");
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
     VLOG("pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
          "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",

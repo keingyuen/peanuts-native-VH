@@ -1347,6 +1347,7 @@ public final class GamePage {
             View row = en.getKey();
             String[] place = en.getValue();
             if (area == null || !area.equals(place[1])) continue;
+            HelpVi.attach(owner, row, place[0], true);
             row.setOnTouchListener((x, ev) -> { if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP) explainRow(row, place[0], place[1]); return false; });
             TextView v = value(row);
             if (v != null) v.addTextChangedListener(new android.text.TextWatcher() {

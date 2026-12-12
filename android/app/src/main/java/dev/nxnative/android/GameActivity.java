@@ -688,6 +688,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Profile prof = Profile.of(id);
         ScreenMode.env(this, id, env);   // PEANUTS: Console mode (DM_OPMODE) for a game whose Resolution does not set it
         ResScale.env(this, id, env);   // PEANUTS: Resolution scale (DM_RES_SCALE) when it is not 1x
+        RenderScale.env(this, id, pack != null ? pack.dir : null, env);   // Native 3D render scale (DM_RENDER_SCALE, keeps 1080p HUD crisp)
         dev.peanuts.Companion.env(this, id, env);   // PEANUTS: companions off (PN_COMPANION=off) when the title's Second screen is Off
         dev.peanuts.amiibo.AmiiboSwitch.env(this, id, env);   // PEANUTS: amiibo (PN_AMIIBO=1) only for a game the player turned it on for (#582); any other keeps hle_sdk16.c's nfc and nfp
         dev.peanuts.shaders.HostWatch.env(this, id, env);   // PEANUTS: Smoother next start: the Peanuts tab's backend (ShaderWatch) in the game's process
@@ -769,16 +770,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
         env.add("DM_VK_PSO_ASYNC=" + (Prefs.psoAsync(this, id) ? 2 : 0));   // Game settings › Background pipelines (an env.txt line of the player's comes later and wins)
+        env.add("DM_VK_COOL_MODE=" + (Prefs.coolMode(this, id) ? 1 : 0));   // Cool mode (less heat & power; live via DM_CTL)
         if (Prefs.ramSaver(this, id)) { env.add("DM_MEM_FILEBACK=1"); env.add("DM_MEM_FILEBACK_KINDS=shader,texture"); }   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
         String padMap = Prefs.padMap(this, id);   // Button mapping (Game settings, Settings): wins over the label swap's A/B for the buttons it names
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);
         env.add("DM_MOTION_SENS=" + Prefs.motionFactor(this, id));   // Game settings › Controls › Motion sensitivity (the phone's gyro, 50 % unless the player chose; env.txt lines come later and win)
-        if (Prefs.stretch(this, id)) env.add("DM_VK_STRETCH=1");   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
+        int dispMode = Prefs.displayMode(this, id);
+        if (dispMode == 1) env.add("DM_VK_STRETCH=1");   // Game settings › Display › Stretch to screen (or the in-game panel's Picture rows)
+        else if (dispMode == 2) env.add("DM_VK_STRETCH=2");   // Crop to fill (zoom, no distortion)
         String aspect = Prefs.aspect(this, id), variant = aspect == null || Profile.of(id) == null ? null : Profile.of(id).aspectVariant(aspect);
-        // PEANUTS: aspect_plan rows (aspect_plan.h) are exact-build: pass them, and a shape, only for a main build they name
-        boolean aspectPlanOk = prof == null || prof.aspectPlanMatches(BuildCheck.builds(pack).get("main"));
-        if (prof != null && aspectPlanOk && !prof.aspectPlan.isEmpty()) env.add("DM_ASPECT_PLAN=" + prof.aspectPlan);
-        runFill = aspectPlanOk && variant == null && ScreenShape.CHOICE.equals(aspect) && GameSettings.fillable(Profile.of(id), BuildCheck.builds(pack).get("main"));   // PEANUTS: Display > Fill at this start
+        runAspect = aspect;
+        // PEANUTS: aspect_plan rows (aspect_plan.h) are exact-build: pass them only for a main build they name
+        boolean aspectPlanOk = prof != null && !prof.aspectPlan.isEmpty() && prof.aspectPlanMatches(BuildCheck.builds(pack).get("main"));
+        if (aspectPlanOk) env.add("DM_ASPECT_PLAN=" + prof.aspectPlan);
+        runFill = variant == null && ScreenShape.CHOICE.equals(aspect) && GameSettings.fillable(Profile.of(id), BuildCheck.builds(pack).get("main"));   // PEANUTS: Display > Fill at this start
         if (fpsVariantAtStart != null) {   // PEANUTS: the frame rate's variant (its code; its RomFS overlay goes in with the start's other overlays) wins over an aspect variant: one main a run
             env.add("DM_PATCH_VARIANT=" + fpsVariantAtStart);
             env.add("DM_PRESENT_INTERVAL=display");   // the variant is made for one frame a display tick (Animal Crossing: New Horizons' mod sets the swap interval to 1)
@@ -788,15 +793,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (variant != null) {   // Game settings › Aspect ratio: the pack's native-aspect modules (<pack>/<variant>/, loader.c) and the picture shown at that aspect
             env.add("DM_PATCH_VARIANT=" + variant);
             env.add("DM_VK_PICTURE_ASPECT=" + aspect);
-        } else if (!aspectPlanOk) {   // PEANUTS: aspect_plan rows that do not cover this pack's main build: the game as shipped, not a squeezed picture
-            shapeNote = "[nxlaunch] aspect ratio: the profile's aspect rows are for another game version; 16:9 kept";
-        } else if (aspect != null && Profile.of(id) != null && Arrays.asList(Profile.of(id).cameraAspects.split(",")).contains(aspect)) {   // a shape the host's camera patch follows (game.tsv aspect rows): the picture at that shape, no variant
-            env.add("DM_VK_PICTURE_ASPECT=" + aspect);
-        } else if (ScreenShape.CHOICE.equals(aspect) && GameSettings.fillable(Profile.of(id), BuildCheck.builds(pack).get("main"))) {   // PEANUTS: fillable, so aspect_plan rows alone do (Display › Fill)   // Screen shape: the window's own shape (ScreenShape), read now, once; a 16:9-ish window passes nothing
+        } else if (ScreenShape.CHOICE.equals(aspect)) {   // Screen shape: the window's own shape (ScreenShape), read once at start (works with 3D aspect_plan/camera patches or display/mod)
             android.graphics.Rect b = getWindowManager().getCurrentWindowMetrics().getBounds();
             String shape = ScreenShape.ratio(b.width(), b.height(), orientationFixed());
             if (shape != null) env.add("DM_VK_PICTURE_ASPECT=" + shape);
             shapeNote = ("[nxlaunch] aspect ratio: screen shape, window " + b.width() + "x" + b.height() + (orientationFixed() ? " (landscape)" : "") + (shape == null ? ": about 16:9, nothing passed" : " -> " + shape));
+        } else if (aspect != null && aspect.matches("[0-9]+:[0-9]+")) {   // Explicit preset (21:9, 20:9, 16:10, 4:3, 10:9, 1:1): native 3D via aspect_plan/camera when supported, else display/mod
+            env.add("DM_VK_PICTURE_ASPECT=" + aspect);
+            shapeNote = "[nxlaunch] aspect ratio: preset " + aspect + (aspectPlanOk ? " (3D aspect plan active)" : "");
         }
         int picSize = Prefs.pictureSize(this, id);   // the in-game panel's Picture size; 100 (the default) is not passed
         if (picSize < PictureFit.SIZE_MAX) env.add("DM_VK_PICTURE_SIZE=" + picSize);
@@ -1151,14 +1155,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             pruneLaunchParams(getCacheDir(), oeParam);
             dev.peanuts.build.ShaderCapture.environment(this, env);   // PEANUTS: isolated silent capture, after user overrides
             for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
-            boolean stretch = false;
+            int fitMode = 0;
             String testCrash = null;
             int picSize = PictureFit.SIZE_MAX;
             float picAspect = 16f / 9f;
             String ctl = null;
             for (String kv : env) {   // the last line wins, as for the host
                 if (kv.startsWith("DM_OVERLAY=")) overlayEnv = !kv.substring(11).trim().equals("0");
-                if (kv.startsWith("DM_VK_STRETCH=")) stretch = envOn(kv.substring(14));
+                if (kv.startsWith("DM_VK_STRETCH=")) { int v = (int) envNum(kv.substring(14)); fitMode = v == 2 ? 2 : v != 0 ? 1 : 0; }
                 if (kv.startsWith("DM_VK_PICTURE_SIZE=")) picSize = PictureFit.size((int) envNum(kv.substring(19)));
                 if (kv.startsWith("DM_VK_PICTURE_ASPECT=")) {   // w:h, as the present reads it
                     String[] wh = kv.substring(21).trim().split(":");
@@ -1169,7 +1173,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             }
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
             controls.setAspect(picAspect);
-            controls.setPicture(runStretch = stretch, runPictureSize = picSize);
+            controls.setPicture(runFitMode = fitMode, runPictureSize = picSize);
+            runStretch = fitMode == 1;
             String[] args = {"nxhost", packDir.getPath()};
             int r = Native.start(args, env.toArray(new String[0]), log.getPath(), files.getPath());
             if (r != 0) throw new IOException("the host did not start (" + r + (r == -1 ? ": a start was already tried in this process" : "") + ")");
@@ -1232,6 +1237,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static boolean hostRunning;
     /** The run's DM_VK_STRETCH (Game settings › Display, the in-game panel) and DM_VK_PICTURE_SIZE, as the host has them now, for a screen that attaches to the running game */
     private static boolean runStretch;
+    private static int runFitMode;   // 0 Fit, 1 Stretch, 2 Crop
     private static int runPictureSize = PictureFit.SIZE_MAX;
     /** The run's live control file (DM_CTL), null when an env line turned it off: the in-game panel's changes then apply at the next start */
     private static String runCtl;
@@ -1242,27 +1248,61 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** Whether the running game takes live switches (DM_CTL): the in-game panel says "applies at the next start" otherwise */
     boolean live() { return hostRunning && runCtl != null; }
     boolean runStretch() { return runStretch; }
+    int runFitMode() { return runFitMode; }
     private static boolean runFill;   // PEANUTS: this run started with Display > Fill (the screen's own shape asked of the game), for the in-game panel's restart line
     boolean runFill() { return runFill; }   // PEANUTS
+    private static String runAspect;   // stored Prefs.aspect choice at start (null = 16:9, "screen", "21:9", "4:3", ...), so Quick Menu shows a restart prompt instead of skewing live
+    String runAspect() { return runAspect; }
     int runPictureSize() { return runPictureSize; }
 
     /**
-     * The in-game panel's Picture rows: Fit / Stretch and the picture size, kept for this game's next start and sent to the running game as live control lines
+     * The in-game panel's Picture rows: Fit / Stretch / Crop and the picture size, kept for this game's next start and sent to the running game as live control lines
      * (DM_CTL, read within 100 ms and applied at the next present: vka_present.c), while the touch mapping takes the same rectangle at once (PictureFit.rect).
      * Without a live control file only the next start changes.
      */
-    void picture(boolean stretch, int sizePct) {
+    void picture(boolean stretch, int sizePct) { picture(stretch ? 1 : 0, sizePct); }
+    void picture(int fitMode, int sizePct) {
         String id = titleId();
+        int fm = fitMode == 2 ? 2 : fitMode != 0 ? 1 : 0;
         int sz = PictureFit.size(sizePct);
-        Prefs.stretch(this, id, stretch);
+        Prefs.stretch(this, id, fm == 1);
+        Prefs.crop(this, id, fm == 2);
         Prefs.pictureSize(this, id, sz);
         if (!live()) return;
         try (java.io.FileWriter w = new java.io.FileWriter(runCtl, true)) {
-            w.write("env DM_VK_STRETCH=" + (stretch ? 1 : 0) + "\nenv DM_VK_PICTURE_SIZE=" + sz + "\n");
+            w.write("env DM_VK_STRETCH=" + fm + "\nenv DM_VK_PICTURE_SIZE=" + sz + "\n");
         } catch (IOException e) { Native.note("[RED] picture: the setting could not be sent to the game (" + e.getMessage() + "); it applies at the next start"); return; }
-        if (stretch != runStretch || sz != runPictureSize) Native.note("picture: " + (stretch ? "stretched" : "fitted") + " at " + sz + " % (the in-game panel)");
-        runStretch = stretch; runPictureSize = sz;
-        controls.setPicture(stretch, sz);
+        if (fm != runFitMode || sz != runPictureSize) Native.note("picture: " + (fm == 2 ? "cropped" : fm == 1 ? "stretched" : "fitted") + " at " + sz + " % (the in-game panel)");
+        runFitMode = fm; runStretch = fm == 1; runPictureSize = sz;
+        controls.setPicture(fm, sz);
+    }
+
+    /** Store Aspect ratio choice for the next start without skewing the currently running 3D projection;
+     *  also returns fit mode to Fit cleanly if Stretch/Crop was active so the next start frames the chosen aspect with zero distortion. */
+    void setPictureAspect(String choice) {
+        String id = titleId();
+        Prefs.aspect(this, id, choice);
+        Prefs.stretch(this, id, false);
+        Prefs.crop(this, id, false);
+        if (live() && runFitMode != 0) {
+            try (java.io.FileWriter w = new java.io.FileWriter(runCtl, true)) {
+                w.write("env DM_VK_STRETCH=0\n");
+                runFitMode = 0; runStretch = false;
+                if (controls != null) controls.setPicture(0, runPictureSize);
+            } catch (IOException ignored) {}
+        }
+        Native.note("aspect ratio: saved " + (choice == null ? "16:9" : choice) + " (applies at the next start)");
+    }
+
+    /** Cool mode (DM_VK_COOL_MODE): kept per game and sent live via DM_CTL */
+    void setCoolMode(boolean on) {
+        String id = titleId();
+        Prefs.coolMode(this, id, on);
+        if (!live()) return;
+        try (java.io.FileWriter w = new java.io.FileWriter(runCtl, true)) {
+            w.write("env DM_VK_COOL_MODE=" + (on ? 1 : 0) + "\n");
+        } catch (IOException e) { Native.note("[RED] cool mode: could not send to the game (" + e.getMessage() + "); applies at the next start"); return; }
+        Native.note("cool mode: " + (on ? "on" : "off") + " (the in-game panel)");
     }
 
     /**
@@ -1614,10 +1654,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (LogDigest.runFailed(text, from > 0)) failed = true;   // PEANUTS(upstream-candidate): not a game's own "[game] … FATAL" line (LogDigest.runFailed)
             overlay.setVisibility(!drawing || failed || TouchControls.showLog(this) ? View.VISIBLE : View.GONE);
             dev.peanuts.ui.StartCover.tail(this, overlay, drawing, failed, TouchControls.showLog(this));   // PEANUTS: the start screen goes at the first frame, a failure shows its card
-            String[] lines = text.split("\n");
-            StringBuilder s = new StringBuilder();
-            for (int i = Math.max(from > 0 ? 1 : 0, lines.length - 8); i < lines.length; i++) s.append(lines[i]).append('\n');
-            overlay.setText(s.toString().trim());
+            if (overlay.getVisibility() == View.VISIBLE) {
+                String[] lines = text.split("\n");
+                StringBuilder s = new StringBuilder();
+                for (int i = Math.max(from > 0 ? 1 : 0, lines.length - 8); i < lines.length; i++) s.append(lines[i]).append('\n');
+                String out = s.toString().trim();
+                if (!out.equals(overlay.getText().toString())) overlay.setText(out);
+            }
         } catch (IOException ignored) { /* next time */ }
         ui.postDelayed(this::tail, dev.peanuts.ui.StartCover.next(1000));   // PEANUTS: every 250 ms while the start screen waits for the first frame
     }
@@ -1906,7 +1949,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root
         // once it is attached (focus), so its ViewRootImpl takes it (View.requestUnbufferedDispatch(int), API 30)
-        if (hasFocus) getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
+        if (hasFocus) {
+            getWindow().getDecorView().requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
+            if (controls != null) controls.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER);   // deliver 120/240Hz touch events immediately without VSync batching lag
+        }
     }
 
     @Override public void onTopResumedActivityChanged(boolean top) { super.onTopResumedActivityChanged(top); topResumed = top; if (top) dev.peanuts.Companion.gameOnTop(this); else if (started) pinStart(); }   // PEANUTS: back in front (Recents may have moved it to another display): the game goes back to its display, the companion where it belongs (#183)

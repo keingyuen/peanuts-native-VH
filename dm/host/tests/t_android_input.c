@@ -134,6 +134,17 @@ static void t_touch(void) {
     nxin_touch_event(&t, AM_UP, 2, 0, 0);
     CHECK(nxin_touch_event(&t, AM_DOWN, 4, 0.06f, 0.35f) == 0 && nxin_touch_fingers(&t, f, 16) == 0, "a touch in the bar is dropped");
     nxin_touch_event(&t, AM_UP, 4, 0, 0);
+    // small stick deflection (3% of full tilt) reaches the game smoothly without a dead-zone jump
+    nxin_touch_event(&t, AM_DOWN, 20, L->x, L->y);
+    nxin_touch_event(&t, AM_MOVE, 20, L->x + L->r * 0.024f / a, L->y);
+    nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx > 0 && lx < DM_STICK_MAX / 10, "small stick movement is linear from zero: %d", lx);
+    // a missed UP followed by a fresh AM_DOWN clears the stale pointer instead of locking the stick
+    CHECK(nxin_touch_event(&t, AM_DOWN, 21, L->x, L->y) == 1 && t.np == 1, "AM_DOWN clears leaked stick pointer");
+    nxin_touch_event(&t, AM_MOVE, 21, L->x + L->r / a, L->y);
+    nxin_touch_pad(&t, &b, &lx, &ly, &rx, &ry);
+    CHECK(lx == DM_STICK_MAX, "new stick finger reaches full tilt after missed UP: %d", lx);
+    nxin_touch_event(&t, AM_UP, 21, L->x, L->y);
     // controls off: a touch on A is a finger
     t.enabled = 0; t.gx = 0; t.gw = 1;
     CHECK(nxin_touch_event(&t, AM_DOWN, 5, A->x, A->y) == 2, "controls off: touchscreen only");

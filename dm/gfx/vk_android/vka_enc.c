@@ -78,11 +78,13 @@ static inline int spin_over(uint64_t t0) { return mono_ns() - t0 >= atomic_load_
 static inline void flush_pub(void);
 static void wait_tail(uint64_t want) {
     flush_pub();   // what it waits for must be handed over
-    for (uint64_t t0_ = mono_ns();;) {   // the encoder is usually close behind: wait on its tail for a short while
-        uint64_t t = atomic_load_explicit(&g_tail, memory_order_acquire); if (t >= want) return;
-        if (spin_over(t0_)) break;
-        wait_change(&g_tail, t);
-    }
+    if (atomic_load_explicit(&g_spin_ns, memory_order_relaxed)) {
+        for (uint64_t t0_ = mono_ns();;) {   // the encoder is usually close behind: wait on its tail for a short while
+            uint64_t t = atomic_load_explicit(&g_tail, memory_order_acquire); if (t >= want) return;
+            if (spin_over(t0_)) break;
+            wait_change(&g_tail, t);
+        }
+    } else if (atomic_load_explicit(&g_tail, memory_order_acquire) >= want) return;
     g_n_waits++; uint64_t t0 = mono_ns();
     // An event count: the sequence is read before the flag is set, so an encoder that sees the flag (and a tail at or past want) bumps it after that read and the futex
     // wait returns. Only this thread clears its flag (a clear by the encoder could hit the flag of the next wait)
@@ -455,10 +457,12 @@ static void *enc_main(void *arg) {
         uint64_t h = atomic_load_explicit(&g_head, memory_order_acquire);
         if (t == h) {
             // Empty: spin while the replay thread is recording (its next call comes within microseconds), then sleep until a call comes
-            for (uint64_t t0 = mono_ns();;) {
-                h = atomic_load_explicit(&g_head, memory_order_acquire); if (h != t) break;
-                if (spin_over(t0)) break;
-                wait_change(&g_head, t);
+            if (atomic_load_explicit(&g_spin_ns, memory_order_relaxed)) {
+                for (uint64_t t0 = mono_ns();;) {
+                    h = atomic_load_explicit(&g_head, memory_order_acquire); if (h != t) break;
+                    if (spin_over(t0)) break;
+                    wait_change(&g_head, t);
+                }
             }
             if (h == t) {
                 uint32_t s = atomic_load(&g_cseq);   // (an event count, as wait_tail's)
@@ -517,9 +521,20 @@ void vka_enc_sync(void) {
 void vka_enc_start(VkCommandBuffer cb) {
     vka_enc_sync();
     extern int vka_gp_active;
-    if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
-    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    int enc_env = VKA_ENV("DM_VK_ENC", -1);
+    int low_fps = vka_cool_low_fps(), cool = vka_cool_mode();
+    int enc_want = enc_env >= 0 ? (enc_env != 0) : (!low_fps || vka_cool_enc_needed());
+    static int last_mode = -1;
+    int mode = enc_want ? (low_fps ? 2 : cool ? 1 : 0) : 3;
+    if (mode != last_mode) {
+        last_mode = mode;
+        VLOG("command encoder mode: %s (DM_VK_COOL_MODE=%d, low_fps=%d)",
+             !enc_want ? "inline (Cool mode, 1 core)" : low_fps ? "parallel low-spin (Cool safety valve)" : cool ? "parallel low-spin (Cool mode)" : "parallel (stock)",
+             cool, low_fps);
+    }
+    if (!enc_want || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
+    { int bt = VKA_ENV("DM_VK_ENC_BATCH", -1); if (bt < 0) bt = low_fps ? 65536 : cool ? 32768 : 4096; g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
+    { int us = VKA_ENV("DM_VK_ENC_SPIN", -1); if (us < 0) us = low_fps ? 0 : cool ? 10 : 200; atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
     { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }

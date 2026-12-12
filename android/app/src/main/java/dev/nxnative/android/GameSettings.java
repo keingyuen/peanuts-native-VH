@@ -199,6 +199,7 @@ final class GameSettings {
         }
         { Ui.Setting cm = ScreenMode.row(a, g, again); if (cm != null) picture.add(cm); }   // PEANUTS: Console mode (Docked / Handheld)
         { Ui.Setting rs = ResScale.row(a, g, again); if (rs != null) picture.add(rs); }   // PEANUTS: Resolution scale (the host's DM_RES_SCALE)
+        { Ui.Setting r3 = RenderScale.row(a, g, again); if (r3 != null) picture.add(r3); }   // Native 3D render scale (DM_RENDER_SCALE)
         if (simple) {   // the Upscaler stays as stored (GameActivity reads the preference); only testers change it for a game with Resolution presets
         } else if (Prefs.dlssGame(id)) {   // a game on the DLSS stand-in (game.tsv dlss_standin): its Upscaler is the stand-in (GSR2's sliders under GSR 2, the sharpness under FSR 1)
             int dm = GameUpscaler.dlssMode(a, id);
@@ -214,8 +215,7 @@ final class GameSettings {
         }
         picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, g)).chevron(a));   // PEANUTS: displayLabel (Fill; the opened card's, #701 review)
         picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // PEANUTS: CrtFilter
-        if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
-            picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
+        picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, g)).chevron(a));
 
         // ---- Speed ----
         Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", "Frame rate cap", v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
@@ -233,6 +233,8 @@ final class GameSettings {
         }
         if (Prefs.drsGame(id) && !simple)   // the host's dynamic resolution slider: testers only for a game with Resolution presets (Quality is the game's own dynamic resolution)
             speed.add(track(recRows, Recommend.DRS, new Ui.Setting(a, "📏", "Dynamic resolution", v -> drs(a, g, again)).value(drsValue(Prefs.drs(a, id))).chevron(a)));
+        speed.add(new Ui.Setting(a, "❄️", "Cool mode", null).toggle(a, Prefs.coolMode(a, id), (b, on) -> Prefs.coolMode(a, id, on))
+                .says("Less heat & power (low-spin, ADPF efficiency)", "Stock performance behavior"));
         speed.add(track(recRows, Recommend.DRIVER, new Ui.Setting(a, "🎮", "GPU driver", v -> dev.peanuts.ui.DriverActivity.openForGame(a, g.titleId, g.name)).value(driverShort(a, id)).chevron(a)));   // PEANUTS: the full GPU driver page, scoped to this game
 
         // ---- Game options: the profile's own switches ----
@@ -721,7 +723,7 @@ final class GameSettings {
     // PEANUTS begin: Display › Fill. A game whose view follows the picture's shape (aspect or aspect_plan rows) draws for the screen's own shape, so the picture
     // fills the screen with nothing stretched and no bars. It is Aspect ratio's Screen shape under another name (the same stored choice, ScreenShape.CHOICE), read at the
     // game's start; Fit and Stretch leave that choice, and a fixed Aspect ratio shape stays what it was.
-    static final String FILL_NAME = "Fill the screen (the game draws for this screen's shape; from the next start)";
+    static final String FILL_NAME = "Fill (tràn kín màn hình · mở lại game)";
     // Fill only for the pack's own main build (Profile.fillable, issue #362): a profile whose aspect_plan rows are for another version (Breath of the Wild's are
     // 1.6.0's) offered it, and the game then started at 16:9
     static boolean fillable(Profile p, String mainBuild) { return p != null && p.fillable(mainBuild); }
@@ -745,25 +747,30 @@ final class GameSettings {
             return null;   // no pack yet, or not readable: Fill is offered as the profile has it
         }
     }
-    static String displayLabel(android.content.Context a, String id) { return filling(a, id) ? "Fill the screen" : Prefs.DISPLAY_NAMES[Prefs.stretch(a, id) ? 1 : 0]; }
-    static String displayLabel(android.content.Context a, Game g) { return filling(a, g) ? "Fill the screen" : Prefs.DISPLAY_NAMES[Prefs.stretch(a, g.titleId) ? 1 : 0]; }
-    /** Display's choice w: 0 Fit, 1 Stretch, 2 Fill (a fillable game only). The dialog below and the adb control's set display (dev.peanuts.ctl.Up) both store it here */
+    static String displayLabel(android.content.Context a, String id) { return filling(a, id) || Prefs.stretch(a, id) ? "Fill" : "Fit"; }
+    static String displayLabel(android.content.Context a, Game g) { return filling(a, g) || Prefs.stretch(a, g.titleId) ? "Fill" : "Fit"; }
+    /** Display's choice w: 0 Fit (16:9), 1 Stretch (Fill on games without aspect_plan), 2 Fill (Screen shape on supported games). The dialog below and adb control (Up) both store it here */
     static void setDisplay(android.content.Context a, String id, int w) { storeDisplay(a, id, w, filling(a, id)); }
     static void setDisplay(android.content.Context a, Game g, int w) { storeDisplay(a, g.titleId, w, filling(a, g)); }   // the dialog's: Fill as the opened card has it (#701 review)
     private static void storeDisplay(android.content.Context a, String id, int w, boolean wasFilling) {
         Prefs.stretch(a, id, w == 1);
+        Prefs.crop(a, id, false);
         if (w == 2) Prefs.aspect(a, id, ScreenShape.CHOICE);   // Fill
-        else if (wasFilling) Prefs.aspect(a, id, null);   // Fit or Stretch after Fill: the game as shipped again
+        else if (w == 0 || wasFilling) Prefs.aspect(a, id, null);   // Fit returns cleanly to native 16:9
     }
     // PEANUTS end
     private static void display(MainActivity a, Game g, Runnable done) {
-        String why = Profile.noFill(Profile.of(g.titleId), mainBuild(g));   // null for a game that can fill, else the line that says why Fill is not offered
-        boolean fill = why == null;   // PEANUTS: a third choice for a game that can fill (this pack's build, #362)
-        boolean guess = fill && Profile.of(g.titleId).aspectUntested;   // PEANUTS: rows nobody has run on a device (not in peanuts/aspect-tested.tsv)
-        String[] labels = {Prefs.DISPLAY_NAMES[0], Prefs.DISPLAY_NAMES[1], fill ? FILL_NAME + (guess ? ". Untested on this game: it may look wrong or not start; pick Fit to go back" : "") : why};   // PEANUTS
-        // where Fill is not offered, its line is greyed and can be neither picked nor focused (capItems, as Frame rate cap's)
-        android.widget.ListAdapter names = capItems(a, labels, new boolean[] {true, true, fill});
-        new dev.peanuts.ui.Sheet(a).setTitle("Display: " + g.name).setSingleChoiceItems(names, filling(a, g) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0, (x, w) -> {   // PEANUTS: names, Fill (the opened card's, #701 review)
+        String why = Profile.noFill(Profile.of(g.titleId), mainBuild(g));   // null for a game that can fill, else why Screen shape is not built-in
+        boolean fill = why == null;   // PEANUTS: Fill picks Screen shape where supported, else Stretch
+        boolean guess = fill && Profile.of(g.titleId).aspectUntested;
+        String[] labels = {
+                Prefs.DISPLAY_NAMES[0],
+                fill ? FILL_NAME + (guess ? " (chưa kiểm thử kỹ trên game này; chọn lại Fit nếu lỗi)" : "") : Prefs.DISPLAY_NAMES[1]
+        };
+        int cur = filling(a, g) ? 2 : Prefs.stretch(a, g.titleId) ? 1 : 0;
+        int checked = cur != 0 ? 1 : 0;
+        new dev.peanuts.ui.Sheet(a).setTitle("Display: " + g.name).setSingleChoiceItems(labels, checked, (x, idx) -> {
+            int w = idx == 0 ? 0 : (fill ? 2 : 1);
             setDisplay(a, g, w);   // PEANUTS: setDisplay (Fill)
             x.dismiss();
             done.run();
@@ -938,37 +945,51 @@ final class GameSettings {
         DrsSlider.dialog(a, " · " + g.name, Prefs.drs(a, g.titleId), firstLabel(recLabel(Prefs.DRS_NAMES, Recommend.DRS_VALUES, Prefs.rec(a, g.titleId, Recommend.DRS)), Prefs.DRS_NAMES[Prefs.drs(a)]), Prefs.ownDrs(a, g.titleId), v -> Prefs.drs(a, g.titleId, v), done);
     }
 
-    /** The profile's aspect variants' labels ("4:3"): its variant rows labelled w:h */
+    /** Aspect ratio choices offered for every game: native variants / camera aspects, Screen shape, and phone presets (21:9, 20:9, 16:10, 4:3, 10:9, 1:1) */
     static List<String> aspects(Profile p) {
         List<String> out = new ArrayList<>();
-        if (p == null) return out;
-        for (String v : p.variants.split(",")) { int eq = v.indexOf('='); if (eq > 0 && v.substring(eq + 1).matches("[0-9]+:[0-9]+")) out.add(v.substring(eq + 1)); }
-        for (String v : p.cameraAspects.split(",")) if (v.matches("[0-9]+:[0-9]+") && !out.contains(v)) out.add(v);   // the host follows these with the game's 3D cameras (no module variant)
-        if (!p.cameraAspects.isEmpty()) out.add(ScreenShape.CHOICE);   // last: the window's own shape, for a game that follows any shape
+        if (p != null) {
+            for (String v : p.variants.split(",")) { int eq = v.indexOf('='); if (eq > 0 && v.substring(eq + 1).matches("[0-9]+:[0-9]+")) out.add(v.substring(eq + 1)); }
+            for (String v : p.cameraAspects.split(",")) if (v.matches("[0-9]+:[0-9]+") && !out.contains(v)) out.add(v);
+        }
+        out.add(ScreenShape.CHOICE);
+        for (String preset : ScreenShape.PRESETS) if (!out.contains(preset)) out.add(preset);
         return out;
     }
 
-    static String aspectLabel(android.content.Context a, String id) {
+    static String aspectLabel(android.content.Context a, String id) { return aspectLabel(a, id, mainBuild(a, id)); }
+    static String aspectLabel(android.content.Context a, Game g) { return aspectLabel(a, g.titleId, mainBuild(g)); }
+    private static String aspectLabel(android.content.Context a, String id, String build) {
         String l = Prefs.aspect(a, id);
         Profile p = Profile.of(id);
-        if (ScreenShape.CHOICE.equals(l) && aspects(p).contains(l)) return "Screen shape";
-        return l == null || !aspects(p).contains(l) ? "16:9 (as shipped)" : l + (p.aspectVariant(l) != null ? " (native)" : " (3D view)");
+        if (l == null || !aspects(p).contains(l)) return "16:9 (Default)";
+        if (ScreenShape.CHOICE.equals(l)) return "Screen shape";
+        if (p != null && p.aspectVariant(l) != null) return l + " (native)";
+        return l;
     }
 
-    /** Aspect ratio: as shipped, or a native aspect mod (the pack holds both, so it takes effect at the next start without Prepare); 4:3 shows the picture at 4:3, filling a
-     *  4:3 screen and with side bars on a wider one (Display › Stretch still fills the screen). Screen shape (a game whose cameras follow any shape) is the game window's own
-     *  shape, taken at the start (ScreenShape), so the picture fills the screen */
+    /** Aspect ratio: as shipped (16:9), Screen shape, or explicit phone presets (21:9, 20:9, 16:10, 4:3, 10:9, 1:1). */
     private static void aspect(MainActivity a, Game g, Runnable done) {
-        List<String> as = aspects(Profile.of(g.titleId));
+        Profile p = Profile.of(g.titleId);
+        List<String> as = aspects(p);
         String[] labels = new String[as.size() + 1];
-        labels[0] = "16:9 (as shipped)";
-        for (int k = 0; k < as.size(); k++) labels[k + 1] = ScreenShape.CHOICE.equals(as.get(k)) ? "Screen shape (the picture fills the window; applies at the next start)"
-                    : as.get(k) + (Profile.of(g.titleId).aspectVariant(as.get(k)) != null ? " (native: cameras and menus laid out for " + as.get(k) + ")"
-                    : " (3D view follows it; HUD and menus keep their 16:9 layout)");
+        labels[0] = "16:9 (Default)";
+        for (int k = 0; k < as.size(); k++) {
+            String it = as.get(k);
+            if (ScreenShape.CHOICE.equals(it))
+                labels[k + 1] = "Screen shape (theo tỉ lệ màn máy)";
+            else if (p != null && p.aspectVariant(it) != null)
+                labels[k + 1] = it + " (native)";
+            else
+                labels[k + 1] = ScreenShape.presetLabel(it);
+        }
         String cur = Prefs.aspect(a, g.titleId);
         int checked = cur == null ? 0 : Math.max(0, as.indexOf(cur) + 1);
         new dev.peanuts.ui.Sheet(a).setTitle("Aspect ratio \u00b7 " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
-            Prefs.aspect(a, g.titleId, w == 0 ? null : as.get(w - 1));
+            String chosen = w == 0 ? null : as.get(w - 1);
+            Prefs.aspect(a, g.titleId, chosen);
+            Prefs.stretch(a, g.titleId, false);
+            Prefs.crop(a, g.titleId, false);
             x.dismiss();
             done.run();
         }).setNegativeButton("Cancel", null).show();

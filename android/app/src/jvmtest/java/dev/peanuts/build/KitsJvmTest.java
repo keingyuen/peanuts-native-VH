@@ -454,6 +454,13 @@ public final class KitsJvmTest {
         check(Kits.overlay(full, ihead, "0.1.10").equals(full) && Kits.overlay(full, "", "0.1.10").equals(full), "an empty index, or none: the APK's table");
         String fixedRow = wide(ID, "Super Mario Odyssey (fixed)", "", "");
         check(Kits.overlay(full, ihead + fixedRow, "0.1.10").equals(fixedRow + "\n" + wide(OTHER, "Brilliant Diamond", "", "handheld")), "a fix of an APK game, as before");
+        // APK-bundled aspect_plan rows for a build absent from the remote index survive overlay() without duplicating existing builds
+        String[] apkAspCols = wide(ID, "BotW", "", "").split("\t", -1), remAspCols = wide(ID, "BotW", "", "").split("\t", -1);
+        apkAspCols[39] = "8e9978d50bdd20b4c8395a106c27ffde,ratio_fmov,m0xe0ad68,0018211e;cd57b23fa4bbad65803d9788c01821ee,ratio_fmov,m0xc2ab70,0018211e";
+        remAspCols[39] = "8e9978d50bdd20b4c8395a106c27ffde,ratio_fmov,m0xe0ad68,0018211e";
+        String mergedAsp = Kits.overlay(String.join("\t", apkAspCols), ihead + String.join("\t", remAspCols), "0.1.10");
+        String mergedAspCol = mergedAsp.split("\t", -1)[39];
+        check(mergedAspCol.equals(apkAspCols[39]), "APK aspect_plan build rows survive remote index overlay without duplication: " + mergedAspCol);
         String data = wide("0100AAAAAAAAA000", "A data-only game", "", "handheld"), withCode = wide("0100BBBBBBBBB000", "A game with patches.py", "1", "");
         java.util.List<String> said = new java.util.ArrayList<>();
         String added = Kits.overlay(full, ihead + data + "\n" + fixedRow + "\n" + withCode + "\n" + "0100CCCCCCCCC000\tA cut row\t1\tx\t1.0.0=main:ee", "0.1.10", (id, why) -> said.add(id + ": " + why));

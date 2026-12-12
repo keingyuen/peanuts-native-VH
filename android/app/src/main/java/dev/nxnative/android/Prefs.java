@@ -57,6 +57,11 @@ final class Prefs {
     static void pinThreadsDefault(Context c, boolean on) { of(c).edit().putBoolean("pin_threads", on).commit(); }
     static boolean pinThreads(Context c, String titleId) { return of(c).getBoolean(gameKey("pin_threads", titleId), pinThreads(c)); }
     static void pinThreads(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("pin_threads", titleId), on).commit(); }
+    /** Cool mode (DM_VK_COOL_MODE, default on): cuts vk-enc WFE spin, keeps GPU clock floor off unless GPU-bound, and enables ADPF power efficiency */
+    static boolean coolMode(Context c) { return of(c).getBoolean("cool_mode", true); }
+    static void coolModeDefault(Context c, boolean on) { of(c).edit().putBoolean("cool_mode", on).commit(); }
+    static boolean coolMode(Context c, String titleId) { return of(c).getBoolean(gameKey("cool_mode", titleId), coolMode(c)); }
+    static void coolMode(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("cool_mode", titleId), on).commit(); }
     // PEANUTS begin: Xbox button label swap removed (owner 2026-11-26). Peanuts' Button mapping already maps face buttons by label (PEANUTS_PAD_MAP), which wins
     // over the swap's A/B, and its label redraw (DM_XBOX_LABELS) then drew the prompts wrong; DM_XBOX_LABELS / DM_PAD_LABELLED stay as Advanced switches. Once, at the
     // launcher's start: a saved "swap buttons A/B" (2) whose mapping is empty becomes that mapping's A/B, then every xbox_buttons key is dropped
@@ -98,9 +103,14 @@ final class Prefs {
     static final String[] ROTATION_NAMES = {"Landscape", "Automatic"};
     static boolean rotationAuto(Context c) { return of(c).getBoolean("rotation_auto", false); }
     static void rotationAuto(Context c, boolean on) { of(c).edit().putBoolean("rotation_auto", on).commit(); }
-    static final String[] DISPLAY_NAMES = {"Fit (keep aspect)", "Stretch to screen"};
+    static final String[] DISPLAY_NAMES = {"Fit (16:9 chuẩn gốc, không méo chữ/menu)", "Fill (kéo tràn kín màn hình)"};
     static boolean stretch(Context c, String titleId) { return of(c).getBoolean(gameKey("stretch", titleId), false); }
     static void stretch(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("stretch", titleId), on).commit(); }
+    /** Legacy crop pref (cleared on Fit/Fill switches so upgrades never stay stuck in crop mode) */
+    static boolean crop(Context c, String titleId) { return false; }
+    static void crop(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("crop", titleId), false).commit(); }
+    /** Effective Vulkan fit mode (DM_VK_STRETCH): 0 = Fit, 1 = Stretch */
+    static int displayMode(Context c, String titleId) { return stretch(c, titleId) ? 1 : 0; }
     /** The in-game panel's Picture size (per game): the picture's share of its fitted or stretched size, PictureFit.SIZE_MIN..100 % (DM_VK_PICTURE_SIZE; 100, the default, is not passed) */
     static int pictureSize(Context c, String titleId) { return PictureFit.size(of(c).getInt(gameKey("picture_size", titleId), PictureFit.SIZE_MAX)); }
     static void pictureSize(Context c, String titleId, int pct) { of(c).edit().putInt(gameKey("picture_size", titleId), PictureFit.size(pct)).commit(); }
@@ -245,7 +255,7 @@ final class Prefs {
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
     /** Game settings › Reset to defaults: every choice of the game's own back to the main screen's default (Extra environment's lines stay) */
-    static final String[] GAME_SETTINGS = {"window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "decouple", "hold60", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "console_mode", "res_scale"};   // PEANUTS: console_mode (ScreenMode), res_scale (ResScale)
+    static final String[] GAME_SETTINGS = {"window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "decouple", "hold60", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "console_mode", "res_scale", "render_scale_3d", "cool_mode"};   // PEANUTS: console_mode (ScreenMode), res_scale (ResScale), render_scale_3d (RenderScale), cool_mode (DM_VK_COOL_MODE)
     static void resetGame(Context c, String titleId) {
         SharedPreferences.Editor e = of(c).edit();
         for (String k : GAME_SETTINGS) e.remove(gameKey(k, titleId));

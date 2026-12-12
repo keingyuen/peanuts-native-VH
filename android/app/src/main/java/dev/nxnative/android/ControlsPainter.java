@@ -2,6 +2,7 @@ package dev.nxnative.android;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -23,6 +24,10 @@ final class ControlsPainter {
             bar = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path path = new Path();
+    private final Matrix stickGradMatrix = new Matrix();
+    private RadialGradient stickGrad;
+    private float stickGradKr = -1f;
+    private int stickGradTop, stickGradBot;
     private final float dp;
     float opacity = 0.7f;
 
@@ -122,7 +127,14 @@ final class ControlsPainter {
         if (held) { top = 0xFFFFFF; bottom = 0xCFCFD6; }
         else if (rgb == Colors.NONE) { top = 0x55555E; bottom = 0x232329; }
         else { top = mix(rgb, 0xFFFFFF, 0.25f); bottom = mix(rgb, 0, 0.15f); }
-        fill.setShader(new RadialGradient(kx, ky - kr * 0.36f, kr * 1.4f, argb(a, top), argb(a, bottom), Shader.TileMode.CLAMP));
+        int cTop = argb(a, top), cBot = argb(a, bottom);
+        if (stickGrad == null || stickGradKr != kr || stickGradTop != cTop || stickGradBot != cBot) {
+            stickGradKr = kr; stickGradTop = cTop; stickGradBot = cBot;
+            stickGrad = new RadialGradient(0f, -kr * 0.36f, kr * 1.4f, cTop, cBot, Shader.TileMode.CLAMP);
+        }
+        stickGradMatrix.setTranslate(kx, ky);
+        stickGrad.setLocalMatrix(stickGradMatrix);
+        fill.setShader(stickGrad);
         c.drawCircle(kx, ky, kr, fill);
         fill.setShader(null);
         fill.setShadowLayer(0, 0, 0, 0);

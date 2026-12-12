@@ -14,18 +14,21 @@ import android.view.animation.LinearInterpolator;
 public final class CrackedPeanut extends View {
     private static final long BREATH_MS = 6000;
     private final PeanutArt art = new PeanutArt();
+    private final boolean animate;
     private ValueAnimator anim;
     private float deg = 24.5f;
 
-    public CrackedPeanut(Context c) {
+    public CrackedPeanut(Context c) { this(c, true); }
+
+    public CrackedPeanut(Context c, boolean animate) {
         super(c);
-        setLayerType(LAYER_TYPE_SOFTWARE, null);   // clipPath of the halves, on every device (as PrepareCover's)
+        this.animate = animate;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (!Motion.on() || !ValueAnimator.areAnimatorsEnabled()) return;
+        if (!animate || !Motion.on() || !ValueAnimator.areAnimatorsEnabled()) return;
         anim = ValueAnimator.ofFloat(0f, (float) (2 * Math.PI));
         anim.setDuration(BREATH_MS);
         anim.setRepeatCount(ValueAnimator.INFINITE);

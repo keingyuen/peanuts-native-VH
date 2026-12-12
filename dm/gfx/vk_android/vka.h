@@ -559,6 +559,7 @@ int vka_tex_id_class(int id);                       // the numeric class of text
 int vka_tex_id_class_rec(int id);                   // the same, memoized for the recording thread (by the ID's registration version)
 VkSampler vka_samp_id_rec(int id, VkFormat view_fmt);   // PEANUTS: direct combined sampler for this view; UNDEFINED = separate sampler; NULL = not registered
 VkSampler vka_samp_default(void);                   // the sampler an unbound sampler slot reads with (nearest, clamp to edge)
+uint64_t vka_tex_bind_epoch(void); int vka_tex_img_samp_peek(int tid, int sid, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s);
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s);   // PEANUTS: combined image+sampler descriptor memo for recording thread
 
 // ---------- Shaders (vka_shader.c) ----------
@@ -574,6 +575,7 @@ typedef struct vka_shader {
     VkShaderModule mods[VKA_MOD_TERRAIN_NORMAL + 1]; // PEANUTS: library and runtime variants; the base is made when the shader is made
     struct vka_vinmod *vin;             // vertex modules with integer-fed inputs retyped, by masks (vka_shader_vin_module)
     struct vka_vinmod *fout;            // pixel modules with float outputs retyped for integer targets, by masks (vka_shader_fout_module)
+    uint64_t class_seen;                // the set 0 bindings below 64 whose texture class has been looked at (vka_draw.c class_note)
     vka_span c1; VkDeviceSize c1_len;   // the c1 bytes in static memory (none when c1_len is 0)
     int bad;                            // refused: no module, an unknown binding, an NV-only capability (logged once with its key)
     int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind a claim buffer at VKA_GS_CLAIM_BINDING
@@ -747,6 +749,11 @@ uint32_t vka_rcg_per(void);   // predicates a submission may have
 void vka_rcg_cmd(VkCommandBuffer cb, uint32_t off, int end);   // vkCmdBeginConditionalRenderingEXT on the predicate at off, or (end) vkCmdEndConditionalRenderingEXT
 void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued reset / begin)
 void vka_enc_stats(char *b, size_t n, double frames);   // the replay statistics' line (empty when unused)
+// Cool mode (DM_VK_COOL_MODE, live, default 1; vka_perf.c): adaptive thermal & power optimization for <=30 fps and low-spin encoder at 60 fps
+int vka_cool_mode(void);
+int vka_cool_low_fps(void);
+int vka_cool_enc_needed(void);
+void vka_cool_sub_begin(void);
 int vka_nan_split(vka_img *const *ims, int n);
 int vka_nan_probe(uint64_t fs);
 void vka_nan_inputs(VkCommandBuffer cb, vka_img *const *ims, const int *binds, const int *tids, int n, uint64_t stats);   // stats: DM_VK_TEX_STATS's fragment shader (level 0 scanned, every input logged), 0 = NaN scan

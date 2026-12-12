@@ -246,7 +246,7 @@ public final class Kits {
             String id = t > 0 ? l.substring(0, t) : "";
             String r = rows.get(id);
             boolean same = r != null && r.split("\t", -1).length == l.split("\t", -1).length;
-            out.append(out.length() > 0 ? "\n" : "").append(same ? r : l);
+            out.append(out.length() > 0 ? "\n" : "").append(same ? mergeApkAspectPlan(l, r) : l);
             own.add(id);
             width = Math.max(width, l.split("\t", -1).length);
         }
@@ -257,6 +257,31 @@ public final class Kits {
             out.append(out.length() > 0 ? "\n" : "").append(e.getValue());
         }
         return out.toString();
+    }
+
+    /** Keep APK-bundled aspect_plan rows (column 39) for builds absent from the fetched remote index so local 3D aspect support (e.g. BotW 1.9.0) survives remote kit index updates */
+    static String mergeApkAspectPlan(String apkRow, String fetchedRow) {
+        String[] ac = apkRow.split("\t", -1), fc = fetchedRow.split("\t", -1);
+        final int ASP_COL = 39;
+        if (ac.length <= ASP_COL || fc.length <= ASP_COL || ac[ASP_COL].isEmpty()) return fetchedRow;
+        java.util.Set<String> have = new java.util.HashSet<>();
+        if (!fc[ASP_COL].isEmpty()) {
+            for (String row : fc[ASP_COL].split(";")) {
+                int c = row.indexOf(',');
+                if (c > 0) have.add(row.substring(0, c));
+            }
+        }
+        StringBuilder extra = new StringBuilder();
+        for (String row : ac[ASP_COL].split(";")) {
+            int c = row.indexOf(',');
+            if (c > 0 && !have.contains(row.substring(0, c))) {
+                if (extra.length() > 0) extra.append(';');
+                extra.append(row);
+            }
+        }
+        if (extra.length() == 0) return fetchedRow;
+        fc[ASP_COL] = fc[ASP_COL].isEmpty() ? extra.toString() : fc[ASP_COL] + ";" + extra;
+        return String.join("\t", fc);
     }
 
     /**

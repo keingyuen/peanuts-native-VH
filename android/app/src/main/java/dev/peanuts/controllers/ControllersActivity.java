@@ -730,6 +730,7 @@ public final class ControllersActivity extends Activity implements InputManager.
         top.addView(PUi.body(this, label), PUi.weight());
         TextView v = PUi.small(this, value + " %");
         top.addView(v);
+        dev.peanuts.ui.HelpVi.attach(this, top, label, false);
         col.addView(top);
         SeekBar b = new SeekBar(this);
         if (label.equals("Dead zone") && stickNotes != null && stickNotes[1] == null) b.setFocusedByDefault(true);   // the left stick's first slider

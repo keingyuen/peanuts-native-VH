@@ -132,7 +132,7 @@ void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t
 // drift does not drop it and a slide to a neighbour moves over a little past the middle
 #define STICK_GRAB 1.4f
 #define STICK_FULL 0.8f   // full tilt at this fraction of the radius
-#define STICK_DEAD 0.1f
+#define STICK_DEAD 0.0f   // zero touch deadzone (smooth micro-aim like P5R; physical pads keep their own deadzone)
 #define DPAD_GRAB 1.3f
 #define DPAD_HOLD 1.4f
 #define BUTTON_GRAB 1.5f   // out to here only between two buttons that can be pressed together; alone a button reaches 1.0 radius
@@ -262,8 +262,13 @@ static void feel(const nxin_touch *t, nxin_pointer *p) {   // a finger on the bu
 static void tilt(nxin_touch *t, const nxin_pointer *p) {   // how far a finger tilts its stick
     const nxhost_touch_control *c = &t->c[p->ctl]; float dx, dy; dist(t, c, p->x, p->y, &dx, &dy);
     float sx = dx / (c->r * STICK_FULL), sy = -dy / (c->r * STICK_FULL), m = sqrtf(sx * sx + sy * sy);
-    if (m > 1) { sx /= m; sy /= m; }
-    if (m < STICK_DEAD) sx = sy = 0;
+    if (m <= STICK_DEAD || m == 0) { sx = sy = 0; }
+    else {
+        float scaled = (m - STICK_DEAD) / (1.0f - STICK_DEAD);
+        if (scaled > 1.0f) scaled = 1.0f;
+        float k = scaled / m;
+        sx *= k; sy *= k;
+    }
     t->sx[c->stick] = sx; t->sy[c->stick] = sy;
 }
 static void update(nxin_touch *t) {   // every control's state from the fingers on the controls
@@ -284,7 +289,13 @@ int nxin_touch_event2(nxin_touch *t, int action, int id, float x, float y, float
         t->np = 0; update(t); return r;
     }
     if (action == AM_DOWN || action == AM_POINTER_DOWN) {
-        if (k >= 0 || t->np >= 16) return 0;
+        if (action == AM_DOWN && t->np > 0) {   // primary touch down starts a clean gesture: drop stale real pointers (id < 32), keep in-flight synthetic taps (id >= 32)
+            int w = 0;
+            for (int i = 0; i < t->np; i++) if (t->p[i].id >= 32) t->p[w++] = t->p[i];
+            if (w != t->np) { t->np = w; k = -1; for (int i = 0; i < t->np; i++) if (t->p[i].id == id) k = i; update(t); }
+        }
+        if (k >= 0) { t->p[k] = t->p[--t->np]; k = -1; update(t); }   // replace a leaked pointer carrying the same id instead of locking out its stick
+        if (t->np >= 16) return 0;
         nxin_pointer *p = &t->p[t->np++];
         *p = (nxin_pointer){.id = id, .ctl = t->enabled ? hit(t, x, y) : -1, .slot = -1, .x = x, .y = y, .size = size};
         if (p->ctl >= 0 && t->c[p->ctl].kind == NXT_STICK) {   // a stick has one finger

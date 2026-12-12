@@ -118,8 +118,13 @@ public final class TouchPage extends Activity {
         feel.addView(toggle("haptics", "Vibrate on press", null, "haptics", ControllerSettings.HAPTICS).view);
         feel.addView(toggle("beside", "Touch beside the buttons", "Goes to the game's touch screen", "beside", ControllerSettings.BESIDE).view);
         feel.addView(stickRow(false));
+        feel.addView(slider("motion", "Left stick sensitivity", "stick_l_sens", ControllerSettings.STICK_L_SENS, 50, 250));
+        feel.addView(slider("aim", "Left stick anti-deadzone", "stick_l_adz", ControllerSettings.STICK_L_ADZ, 0, 30, 1));
+        feel.addView(toggle("motion", "Left stick follow (leash)", "Anchor glides with your thumb in Floating/Hidden mode so turns feel light", "stick_l_follow", ControllerSettings.STICK_L_FOLLOW).view);
         feel.addView(stickRow(true));
+        feel.addView(slider("motion", "Right stick sensitivity", "stick_r_sens", ControllerSettings.STICK_SENS, 50, 250));
         feel.addView(slider("motion", "Swipe sensitivity", "swipe", ControllerSettings.SWIPE, 25, 300));
+        feel.addView(slider("aim", "Camera anti-deadzone", "stick_r_adz", ControllerSettings.STICK_R_ADZ, 0, 35, 1));
 
         if (titleId != null) {   // a game's page: its own settings go, every game's stay
             LinearLayout reset = card(content, "This game");
@@ -215,7 +220,7 @@ public final class TouchPage extends Activity {
 
     /** Reset the controls: the Look and Feel rows back to ControllerSettings' defaults (their prefs removed), the layout untouched; the page is built again to show them */
     private void resetSettings() {
-        SharedPreferences.Editor e = prefs().edit().remove("scale").remove("opacity").remove("fit").remove("haptics");
+        SharedPreferences.Editor e = prefs().edit().remove("scale").remove("opacity").remove("fit").remove("haptics").remove("stick_l_sens").remove("stick_l_adz").remove("stick_l_follow").remove("stick_r_sens").remove("stick_r_adz");
         for (String shift : ControllerSettings.SHIFTS) e.remove(ControllerSettings.shiftKey(shift, true)).remove(ControllerSettings.shiftKey(shift, false));
         e.commit();
         recreate();
@@ -278,6 +283,7 @@ public final class TouchPage extends Activity {
     static PUi.Setting row(Activity a, String icon, String title, String line, View.OnClickListener l) {
         PUi.Setting s = new PUi.Setting(a, "", title, l).value(line);
         Icons.tile(tile(s), icon);
+        dev.peanuts.ui.HelpVi.attach(a, s.view, title, false);
         return s;
     }
 
@@ -289,24 +295,26 @@ public final class TouchPage extends Activity {
         return s;
     }
 
-    /** A row with a slider under it, lo to hi % in steps of 5, kept in the float pref key at once (a fraction) */
-    private View slider(String icon, String title, String key, float dflt, int lo, int hi) {
+    /** A row with a slider under it, lo to hi % in steps of SLIDER_STEP, kept in the float pref key at once (a fraction) */
+    private View slider(String icon, String title, String key, float dflt, int lo, int hi) { return slider(icon, title, key, dflt, lo, hi, SLIDER_STEP); }
+
+    private View slider(String icon, String title, String key, float dflt, int lo, int hi, int step) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         PUi.Setting s = row(icon, title, null, null);
         s.view.setClickable(false);
         s.view.setFocusable(false);
         SeekBar sb = new SeekBar(this);
-        sb.setMax((hi - lo) / SLIDER_STEP);
-        sb.setProgress(Math.round((prefs().getFloat(r(key), dflt) * 100 - lo) / SLIDER_STEP));
+        sb.setMax((hi - lo) / step);
+        sb.setProgress(Math.max(0, Math.min(sb.getMax(), Math.round((prefs().getFloat(r(key), dflt) * 100 - lo) / step))));
         sb.setContentDescription(title);
-        Runnable value = () -> s.value((lo + sb.getProgress() * SLIDER_STEP) + " %");
+        Runnable value = () -> s.value((lo + sb.getProgress() * step) + " %");
         value.run();
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
                 value.run();
                 if (!user) return;
-                prefs().edit().putFloat(k(key), (lo + v * SLIDER_STEP) / 100f).commit();
+                prefs().edit().putFloat(k(key), (lo + v * step) / 100f).commit();
                 preview.reload();
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}

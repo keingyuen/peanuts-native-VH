@@ -39,14 +39,17 @@ static int vka_placed_probe(void) {
     VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = n, .memoryTypeIndex = type};
     VkDeviceMemory mem; if (vk.vkAllocateMemory(V.dev, &mai, NULL, &mem)) return 0;
     void *at = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    int ok = 0; void *q = NULL; VkResult r = VK_ERROR_UNKNOWN;
+    int ok = 0, unmap_resv = 1; void *q = NULL; VkResult r = VK_ERROR_UNKNOWN;
     if (at != MAP_FAILED) {
         VkMemoryMapPlacedInfoEXT pi = {VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pPlacedAddress = at};
         VkMemoryMapInfoKHR mi = {VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR, .pNext = &pi, .flags = VK_MEMORY_MAP_PLACED_BIT_EXT, .memory = mem, .offset = 0, .size = VK_WHOLE_SIZE};
         r = vk.vkMapMemory2KHR(V.dev, &mi, &q);
-        if (!r && q == at) { volatile uint32_t *w = q; w[0] = 0x5eed1234u; w[n / 4 - 1] = 0xc0ffee00u; ok = w[0] == 0x5eed1234u && w[n / 4 - 1] == 0xc0ffee00u; }
+        if (!r && q == at) {
+            unmap_resv = 0;   // placed map replaced our PROT_NONE reservation; vkUnmapMemory2KHR(flags=0) unmaps [at, at + n)
+            volatile uint32_t *w = q; w[0] = 0x5eed1234u; w[n / 4 - 1] = 0xc0ffee00u; ok = w[0] == 0x5eed1234u && w[n / 4 - 1] == 0xc0ffee00u;
+        }
         if (!r) { VkMemoryUnmapInfoKHR ui = {VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR, .memory = mem}; vk.vkUnmapMemory2KHR(V.dev, &ui); }
-        munmap(at, n);
+        if (unmap_resv) munmap(at, n);
     }
     vk.vkFreeMemory(V.dev, mem, NULL);
     VLOG("placed maps: not advertised by the driver; a placed map %s (vkMapMemory2 %d, asked %p, got %p)%s", ok ? "works" : "does not work", r, at, q,
@@ -464,7 +467,7 @@ static int init_once(void) {
     if (V.guest_type == UINT32_MAX) V.guest_type = vka_mem_type(~0u, HV, 0);
     // PEANUTS begin: an advertised placed-map feature can still reject guest pool remaps (#47, PanVK).
     if (placed && V.placed) {
-        char why[160]; V.placed = peanuts_placed_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, why, sizeof why);
+        char why[160]; V.placed = peanuts_placed_probe(&vk, V.dev, V.guest_type, V.bda, V.placed_align, V.unmap_reserve, why, sizeof why);
         VLOG("guest placed memory: %s", why);
         if (!V.placed) {
             V.placed_range = V.unmap_reserve = 0;
@@ -1238,27 +1241,60 @@ void vka_floor_span(uint64_t frame, uint64_t ns) {           // the completion t
 }
 uint64_t vka_floor_span_of(uint64_t frame) { unsigned k = frame % FSPAN; return atomic_load(&g_fspan_f[k]) == frame ? atomic_load(&g_fspan[k]) : 0; }   // 0 = not in (vka_perf.c DM_VK_ADPF_SPAN)
 static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
+static int cmp_dbl(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 static int g_kg_host;   // KGSL host DCVS: only "highest" (1) or default governor (0)   // PEANUTS: #506
+double mtl_gpu_ms(uint64_t frame);
 static int floor_auto(int top, uint64_t f) {
-    static int cur = -1; static uint64_t last_f, changed_f;
-    if (cur < 0 || cur > top) cur = top;
+    static int cur = -1, prev_cool = -1; static uint64_t last_f, changed_f;
+    static uint64_t hold_until, backoff = 300, lowered_f;
+    int host_bin = !V.perf_hint && g_kg_host;
+    int cool = vka_cool_mode();
+    if (cool != prev_cool) {
+        prev_cool = cool;
+        if (cool && host_bin) { cur = 0; hold_until = 0; backoff = 300; lowered_f = 0; changed_f = f; }
+    }
+    if (cur < 0 || cur > top) cur = (cool && host_bin) ? 0 : top;
     if (f == last_f) return cur;
     last_f = f;
     uint64_t v[30]; int n = 0;
-    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) { unsigned k = g % FSPAN; if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) v[n++] = atomic_load(&g_fspan[k]); }
+    double gm[30]; int ng = 0;
+    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) {
+        unsigned k = g % FSPAN;
+        if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) {
+            v[n++] = atomic_load(&g_fspan[k]);
+            if (cool && host_bin && ng < 30) { double m = mtl_gpu_ms(g); if (m > 0.0) gm[ng++] = m; }
+        }
+    }
     if (n < 20) return cur;
     qsort(v, n, sizeof *v, cmp_u64);
     double p90 = v[n * 9 / 10] / 1e6, per = vka_floor_period_ns() / 1e6;
     int was = cur;
     g_p90_sum += p90; g_p90_n++;
+    if (cool && host_bin) {
+        // Cool mode v1.0.5 on "highest only" host-DCVS kernels (e.g. Adreno 830 + Turnip):
+        // When cool/light thermal (<= 1), trigger KGSL boost if GPU busy p90 > 62% of period (~10.3 ms at 60 fps) and release < 45% after >=60 frames.
+        // At moderate thermal (== 2, ~40 C skin), raise trigger to > 80% (~13.3 ms) and release < 65% to avoid pinning max GPU clock when CPU-bound.
+        // Under severe thermal (>= 3), disable max-clock pinning completely.
+        int vka_cool_thermal(void);
+        int th = vka_cool_thermal();
+        double gpu_p90 = 0.0;
+        if (ng > 0) { qsort(gm, ng, sizeof *gm, cmp_dbl); gpu_p90 = gm[ng * 9 / 10]; }
+        double hi_ratio = th >= 2 ? 0.80 : 0.62;
+        double lo_ratio = th >= 2 ? 0.65 : 0.45;
+        int gpu_bound = ng >= 10 && gpu_p90 > per * hi_ratio;
+        if (th >= 3) cur = 0;
+        else if (p90 > per + 2.0 && gpu_bound) cur = top;
+        else if (cur > 0 && f - changed_f >= 60 && ((ng >= 10 && gpu_p90 < per * lo_ratio) || p90 < per - 1.5)) cur = 0;
+        if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor (Cool) %d -> %d %%: frame %llu, span p90 %.1f ms, GPU p90 %.1f ms of %.1f (th=%d)", was, cur, (unsigned long long)f, p90, gpu_p90, per, th); }
+        g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
+        return cur;
+    }
     // KGSL host DCVS accepts only 0 (governor) and 1 (highest); stepping by 25 keeps the GPU at highest through 75/50/25,   // PEANUTS: #506
     // and jumping straight to max clock is expensive, so only boost within 1 ms of the period by default.
-    int host_bin = !V.perf_hint && g_kg_host;
     double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", host_bin ? 1.0 : 2.0), lo = VKA_ENVF("DM_VK_GPU_FLOOR_LO", 5.0);   // ms below the period: raise above per - hi, lower below per - lo
     // A step down that has to be taken back within 300 frames is not tried again for a while (300 frames, doubling up to 4,800 each time it fails again): on the Adreno
     // 840 a floor of 75 instead of 100 added 5-15 ms to the level's span at once, and on host-DCVS the KGSL idle hysteresis + 30-frame window can take ~100-150 frames
     // to reflect a failed drop.
-    static uint64_t hold_until, backoff = 300, lowered_f;
     int step = host_bin ? top : 25;   // PEANUTS: #506
     // PEANUTS: on "highest only" kernels the raise waits until the frames run over the period (DM_VK_GPU_FLOOR_OVER, ms, default 0.5): at the governor's own
     // clock a frame's span sits just under the period (Super Mario Bros. Wonder's map on the Thor: 9 ms at 680 MHz, 15.8 ms at 550, 59.3 fps either way), so the
@@ -1402,7 +1438,7 @@ static void floor_set_(int s, int tail, int again) {   // again: send it even if
 // end failed, and the floor could drop with a counted submission still on the GPU
 // PEANUTS: DM_VK_GPU_FLOOR_AUTO's default is 1 on "highest only" kernels (8 Gen 2 / 8 Gen 3 with Turnip, g_kg_host), where the fixed floor is the highest clock in
 // every scene (the beat, dm/peanuts/peanuts_gpufloor.c) and phones ran warmer from 0.1.8 (#606); 0 elsewhere as before
-static int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", !V.perf_hint && g_kg_host ? 1 : 0) : -1; }
+static int floor_mode(void) { return V.perf_hint || g_kg_n ? VKA_ENV("DM_VK_GPU_FLOOR_AUTO", (!V.perf_hint && g_kg_host) || vka_cool_mode() ? 1 : 0) : -1; }
 static int floor_top(void) { int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); return s < 0 ? 0 : s > 100 ? 100 : s; }
 // The floor without VK_QCOM_queue_perf_hint and without the KGSL constraint above (a driver that is not on KGSL, or DM_VK_GPU_FLOOR_VIA=adpf): the ADPF session (vka_perf.c) reports each frame's span (recording start to the GPU end of
 // its last submission) with its GPU time against the shortest period, so the system raises the clocks the frame's work runs on when the frame takes longer than the period

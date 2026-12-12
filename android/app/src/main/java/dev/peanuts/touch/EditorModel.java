@@ -94,6 +94,7 @@ public final class EditorModel {
         int k = java.util.Arrays.asList(ControlsDoc.MODES).indexOf(c.mode);
         do k = (k + 1) % ControlsDoc.MODES.length; while (ControlsDoc.MODES[k].equals("swipe") && !c.id.equals("stick_r"));
         c.mode = ControlsDoc.MODES[k];
+        if (!"fixed".equals(c.mode)) c.shown = true;
     }
 
     /** Every control the editor lists shown again; Home and Capture keep their own switches (off by default, so a stray touch never opens the menu) */

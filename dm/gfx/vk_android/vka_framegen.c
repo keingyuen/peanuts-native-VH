@@ -303,6 +303,26 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
       }
       was_thr = po.throttled; }
 
+    int at_target = target > 0 && po.interval > 0 && po.interval <= (1.0 / (double)target) * 1.15;
+    if (ng == 0 && (capped || at_target)) {
+        // Already at target/display rate (e.g. 60 fps native on 60/120 Hz with target 60): skip useless blit + optical-flow submit.
+        vka_tex_drop(im);
+        F.warm_streak = 0;
+        F.prev_ng = 0;
+        int st2 = 2;
+        static int was_capped_skip;
+        if (atomic_exchange(&g_state, st2) != st2 || !was_capped_skip) {
+            char why[96];
+            if (capped) snprintf(why, sizeof why, "on, the display runs at %.0f Hz: no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
+            else snprintf(why, sizeof why, "on, already at %d fps target", target);
+            reason("%s", why);
+            static int ncap_skip; if (ncap_skip++ < 4) VLOG("frame generation: idle (skipping optical flow), %s (game frame period %.1f ms, measured %.1f ms)", why + 4, period * 1e3, F.pacer.smoothed_interval * 1e3);
+        }
+        was_capped_skip = 1;
+        vka_fps_fg(st2, 1);
+        return 0;
+    }
+
     unsigned k = F.fi++ % NFG;
     if (!F.fr[k].cb) {
         if (!F.pool) { VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf}; vk.vkCreateCommandPool(V.dev, &pi, NULL, &F.pool); }

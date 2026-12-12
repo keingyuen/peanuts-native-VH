@@ -77,6 +77,29 @@ public final class StickFloatJvmTest {
         check(Math.abs(Math.hypot(v[0], v[1]) - 1) < 1e-5 && Math.abs(v[0] / v[1] + 0.75f) < 1e-5 && v[1] < 0, "a fast swipe: full tilt in its direction");
         v = StickFloat.swipe(0, 0, 100, 1);
         check(v[0] == 0 && v[1] == 0, "no movement: centre");
+        // chord-aware hitControls / pick: lone button only grabs 1.0r (no 1.0r..1.5r dead ring blocking Hidden right stick)
+        long[] btns = {0, 0xF000L, 1L, 0, 1L << 4};   // L-stick, D-pad, A, R-stick, L3
+        check(StickFloat.hitControls(5, KIND, btns, CX, CY, R, 700 + 25 * 1.2f, 300) == -1, "lone A at 1.2r is not a button");
+        check(StickFloat.pick(5, KIND, STICK, btns, CX, CY, R, free, 700 + 25 * 1.2f, 300, HIDDEN, 400) == 3, "Hidden right stick activates at 1.2r outside lone A");
+        check(StickFloat.hitControls(5, KIND, btns, CX, CY, R, 700 + 25 * 0.9f, 300) == 2, "inside A (0.9r) still hits A");
+        // Genshin/FPS Swipe smoothing + anti-deadzone
+        float[] sm = StickFloat.swipeSmooth(0f, 0f, 0.8f, 0f, 8L);
+        check(sm[0] > 0.4f && sm[0] < 0.7f && sm[1] == 0, "single 120Hz zero-delta frame decays smoothly instead of dropping to 0 (" + sm[0] + ")");
+        float[] rev = StickFloat.swipeSmooth(-0.8f, 0f, 0.8f, 0f, 8L);
+        check(rev[0] < -0.5f, "direction reversal snaps quickly without lag (" + rev[0] + ")");
+        float[] rest0 = StickFloat.applyAntiDeadzone(0f, 0f, 0.18f, StickFloat.SWIPE_CURVE);
+        check(rest0[0] == 0 && rest0[1] == 0, "resting thumb stays at exact 0 with anti-deadzone");
+        float[] slow = StickFloat.applyAntiDeadzone(0.05f, 0f, 0.18f, StickFloat.SWIPE_CURVE);
+        check(slow[0] > 0.22f && slow[0] < 0.45f && slow[1] == 0, "slow swipe clears 18% Zelda deadzone cleanly (" + slow[0] + ")");
+        float[] fast = StickFloat.applyAntiDeadzone(1.0f, 0f, 0.18f, StickFloat.SWIPE_CURVE);
+        check(Math.abs(fast[0] - 1f) < 1e-5 && fast[1] == 0, "full swipe stays clamped at 1.0");
+        // Left stick dynamic follow (leash) + light anti-deadzone
+        float[] inside = StickFloat.followAnchor(100f, 200f, 150f, 200f, 100f);
+        check(inside[0] == 100f && inside[1] == 200f, "within leashR: anchor stays put");
+        float[] dragged = StickFloat.followAnchor(100f, 200f, 260f, 200f, 100f);
+        check(Math.abs(dragged[0] - 160f) < 1e-4 && Math.abs(dragged[1] - 200f) < 1e-4, "dragged past leashR: anchor follows at exact leashR (" + dragged[0] + ")");
+        float[] leftMicro = StickFloat.applyAntiDeadzone(0.08f, 0f, 0.15f, StickFloat.LEFT_CURVE);
+        check(leftMicro[0] > 0.22f && leftMicro[0] < 0.35f && leftMicro[1] == 0, "small left stick push clears Switch deadzone lightly (" + leftMicro[0] + ")");
         System.out.println("ok");
     }
 }

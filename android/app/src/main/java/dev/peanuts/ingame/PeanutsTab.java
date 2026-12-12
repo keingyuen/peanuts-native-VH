@@ -181,7 +181,7 @@ public final class PeanutsTab extends LinearLayout {
         nuts.setGravity(Gravity.CENTER_VERTICAL);
         nuts.setBackground(Look.round(PEANUT_BG, Look.dp(a, 999)));
         nuts.setPadding(Look.dp(a, 2), Look.dp(a, 2), Look.dp(a, 12), Look.dp(a, 2));
-        nuts.addView(new dev.peanuts.ui.CrackedPeanut(a), new LinearLayout.LayoutParams(Look.dp(a, 34), Look.dp(a, 34)));
+        nuts.addView(new dev.peanuts.ui.CrackedPeanut(a, false), new LinearLayout.LayoutParams(Look.dp(a, 34), Look.dp(a, 34)));
         TextView count = text(a, 14, CREAM, true);
         nuts.addView(count);
         top.addView(nuts);
@@ -192,22 +192,22 @@ public final class PeanutsTab extends LinearLayout {
         TextView[] fps = tile(a, tiles, "FPS"), pow = tile(a, tiles, "POWER"), bat = tile(a, tiles, "BATTERY"), soc = tile(a, tiles, "SOC");
         card.addView(tiles);
         live.add(() -> {
-            played.setText(GameStats.duration((int) (Session.playedMs() / 60000)));
+            setIfChanged(played, GameStats.duration((int) (Session.playedMs() / 60000)));
             long total = dev.peanuts.ui.Cracked.total(a);
-            count.setText(String.format(Locale.getDefault(), "%,d", total));
+            setIfChanged(count, String.format(Locale.getDefault(), "%,d", total));
             nuts.setContentDescription(total + " peanuts cracked");
             float f = Session.fps(), l = Session.low1(), w = Session.watts();
-            fps[0].setText(Float.isNaN(f) ? NONE : String.format(Locale.ROOT, "%.0f", f));
-            fps[1].setText(Float.isNaN(l) ? "" : String.format(Locale.ROOT, "1%% low %.0f", l));
-            pow[0].setText(Session.charging() ? "Charging" : Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
+            setIfChanged(fps[0], Float.isNaN(f) ? NONE : String.format(Locale.ROOT, "%.0f", f));
+            setIfChanged(fps[1], Float.isNaN(l) ? "" : String.format(Locale.ROOT, "1%% low %.0f", l));
+            setIfChanged(pow[0], Session.charging() ? "Charging" : Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
             float avg = Session.average(true, 150);   // the last five minutes
-            pow[1].setText(Float.isNaN(avg) ? "" : String.format(Locale.ROOT, "%.1f W average", avg));
+            setIfChanged(pow[1], Float.isNaN(avg) ? "" : String.format(Locale.ROOT, "%.1f W average", avg));
             int lv = Session.level(), left = Session.minutesLeft();
-            bat[0].setText(lv < 0 ? NONE : lv + " %");
-            bat[1].setText(left > 0 ? GameStats.duration(left) + " left" : "");
+            setIfChanged(bat[0], lv < 0 ? NONE : lv + " %");
+            setIfChanged(bat[1], left > 0 ? GameStats.duration(left) + " left" : "");
             int s = Session.soc(), pk = Session.socPeak();
-            soc[0].setText(s == dev.peanuts.overlay.SocTemp.NONE ? NONE : s + " °C");
-            soc[1].setText(pk == Integer.MIN_VALUE ? "" : "peak " + pk);
+            setIfChanged(soc[0], s == dev.peanuts.overlay.SocTemp.NONE ? NONE : s + " °C");
+            setIfChanged(soc[1], pk == Integer.MIN_VALUE ? "" : "peak " + pk);
         });
         return card;
     }
@@ -270,20 +270,21 @@ public final class PeanutsTab extends LinearLayout {
         live.add(() -> {
             graph.set(Session.fpsHistory(60));
             float f = Session.fpsAverage(), l = Session.low1Session(), w = Session.wattsAverage();
-            avg[0].setText(Float.isNaN(f) ? NONE : String.format(Locale.ROOT, "%.0f fps", f));
-            avg[1].setText(Float.isNaN(l) ? "" : String.format(Locale.ROOT, "1%% low %.0f", l));
-            pow[0].setText(Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
-            pow[1].setText(String.format(Locale.ROOT, "%.1f Wh used", Session.whUsed()));
+            setIfChanged(avg[0], Float.isNaN(f) ? NONE : String.format(Locale.ROOT, "%.0f fps", f));
+            setIfChanged(avg[1], Float.isNaN(l) ? "" : String.format(Locale.ROOT, "1%% low %.0f", l));
+            setIfChanged(pow[0], Float.isNaN(w) ? NONE : String.format(Locale.ROOT, "%.1f W", w));
+            setIfChanged(pow[1], String.format(Locale.ROOT, "%.1f Wh used", Session.whUsed()));
             int pk = Session.socPeak();
-            peak[0].setText(pk == Integer.MIN_VALUE ? NONE : pk + " °C");
+            setIfChanged(peak[0], pk == Integer.MIN_VALUE ? NONE : pk + " °C");
             int st = ShaderWatch.status(a, tid).stutters;
-            peak[1].setText(st == 1 ? "1 stutter" : st + " stutters");
+            setIfChanged(peak[1], st == 1 ? "1 stutter" : st + " stutters");
             String drv = Session.driverNow(), set = Session.settingsNow();
             StringBuilder s = new StringBuilder();
             if (drv != null) s.append("GPU driver: ").append(drv);
             if (set != null && !set.isEmpty()) s.append(s.length() > 0 ? "\n" : "").append("Settings: ").append(set);
-            facts.setText(s);
-            facts.setVisibility(s.length() > 0 ? VISIBLE : GONE);
+            setIfChanged(facts, s);
+            int vis = s.length() > 0 ? VISIBLE : GONE;
+            if (facts.getVisibility() != vis) facts.setVisibility(vis);
         });
         return card;
     }
@@ -293,7 +294,7 @@ public final class PeanutsTab extends LinearLayout {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float[] v = new float[0];
         Graph(Context c) { super(c); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
-        void set(float[] values) { v = values; invalidate(); }
+        void set(float[] values) { if (!java.util.Arrays.equals(v, values)) { v = values; invalidate(); } }
         @Override protected void onDraw(Canvas c) {
             int w = getWidth(), h = getHeight();
             p.setColor(0xFF5F6368);
@@ -424,6 +425,10 @@ public final class PeanutsTab extends LinearLayout {
         t.setText(s);
         t.setLetterSpacing(0.08f);
         return t;
+    }
+
+    private static void setIfChanged(TextView tv, CharSequence s) {
+        if (!android.text.TextUtils.equals(tv.getText(), s)) tv.setText(s);
     }
 
     private static TextView text(Context c, float sp, int color, boolean bold) {

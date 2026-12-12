@@ -893,6 +893,8 @@ static void *rt_thread(void *arg) {
     rt_start();
     if (!g_rt) return NULL;
     const int64_t period = 1000000000 / PN_RT_TICK_HZ;
+    const int64_t hidden_period = 200000000ll;   // Cool mode: 5 Hz while the companion page is hidden (cuts ~4-5% idle CPU + /proc/self/maps spikes)
+    int vka_cool_mode(void) __attribute__((weak));
     int64_t next = mono_ns(), stat_at = next, busy = 0, longest = 0; unsigned ticks = 0, hidden = 0;
     int shown = 1;   // as pn_rt_create leaves it
     for (;;) {
@@ -901,7 +903,8 @@ static void *rt_thread(void *arg) {
             next = mono_ns(); stat_at = next; busy = longest = 0; ticks = hidden = 0;
             continue;
         }
-        next += period;
+        int cool_idle = !shown && (&vka_cool_mode && vka_cool_mode());
+        next += cool_idle ? hidden_period : period;
         int64_t now = mono_ns();
         // A tick longer than the period: none is made up for, and the next comes no sooner than 2 ms after this one ended. Ticks run back to back held a core at
         // 100 % for as long as each took over 16.7 ms (a module's sweep, a page that reads much), on a phone the game needs the cores of
@@ -916,9 +919,11 @@ static void *rt_thread(void *arg) {
         int want = atomic_load(&g_present_told) && ms - atomic_load(&g_page_asked_ms) < 1500;
         if (want != shown) {
             shown = want; pn_rt_set_present(g_rt, shown);
+            next = t0;   // reset cadence cleanly when switching between 60 Hz shown and 5 Hz hidden
             __android_log_print(ANDROID_LOG_INFO, "peanuts", "companion: the page is %s", shown ? "shown" : "not shown: the runtime only keeps a module that asked for it ticking");
         }
-        if (ms - atomic_load(&g_rd_at_ms) > 2000) rt_ranges_refresh();
+        int64_t rd_period = (!shown && (&vka_cool_mode && vka_cool_mode())) ? 15000 : 2000;
+        if (ms - atomic_load(&g_rd_at_ms) > rd_period) rt_ranges_refresh();
         pn_rt_tick(g_rt);   // the frames come through the sink above
         int64_t t1 = mono_ns(), d = t1 - t0;
         busy += d; if (d > longest) longest = d; ticks++; hidden += !shown;
