@@ -24,6 +24,14 @@ public final class ControllerSettings {
     public static final int[] GRID_SIZES = {8, 12, 16, 24, 32};
     /** Swipe sensitivity ("swipe", 0.25 to 3): how far a swipe of the right stick in Swipe mode tilts it (StickFloat.swipe) */
     public static final float SWIPE = 1f;
+    /** Left / Right stick sensitivity ("stick_l_sens" / "stick_r_sens", 0.5 to 2.5): scales stick travel (left defaults to 1.50 for light ~7.5mm mobile throw) */
+    public static final float STICK_SENS = 1.25f, STICK_L_SENS = 1.50f;
+    /** Left stick anti-deadzone ("stick_l_adz", 0 to 0.30, default 0.15): clears Switch left-stick deadzones so movement responds lightly */
+    public static final float STICK_L_ADZ = 0.15f;
+    /** Left stick dynamic follow ("stick_l_follow"): in Floating/Hidden mode, anchor glides behind thumb past full tilt so direction reversals never feel sticky */
+    public static final boolean STICK_L_FOLLOW = true;
+    /** Right stick / Swipe camera anti-deadzone ("stick_r_adz", 0 to 0.35, default 0.18): clears game software deadzones like Zelda BotW (~18%) */
+    public static final float STICK_R_ADZ = 0.18f;
     /** Invert right stick ("invert_y" up / down, "invert_x" left / right): the direction turned over for the game, in every stick mode */
     public static final boolean INVERT = false;
     /** The two as the host takes them (input_map.h, NXIN_INVERT_RX / NXIN_INVERT_RY) */
@@ -36,7 +44,7 @@ public final class ControllerSettings {
      *  touch, Size, Opacity, Fit to screen, Vibrate, Vibration and its strength (PressFeel), Touch beside the buttons, Left stick, Right stick, its inverted
      *  directions, Swipe sensitivity and Skin */
     public static final String[] PER_GAME = {"mode", "button", "hide_after", "scale", "opacity", "fit", "haptics", PressFeel.FEEL, PressFeel.OWN, PressFeel.STRENGTH,
-            "beside", "stick_l", "stick_r", "invert_y", "invert_x", "swipe", "skin"};
+            "beside", "stick_l", "stick_r", "stick_l_sens", "stick_l_adz", "stick_l_follow", "stick_r_sens", "stick_r_adz", "invert_y", "invert_x", "swipe", "skin"};
 
     /** A setting's pref for one game ("<key>@<title ID>"), or for every game without a title ID */
     public static String gameKey(String key, String titleId) { return titleId == null ? key : key + "@" + titleId; }

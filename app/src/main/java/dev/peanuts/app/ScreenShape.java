@@ -11,6 +11,31 @@ final class ScreenShape {
 
     /** The stored Aspect ratio choice that means "the window's own shape" (Prefs.aspect) */
     static final String CHOICE = "screen";
+    /** Explicit aspect ratio presets for recent phones: 21:9 ultrawide, 20:9 tall, 16:10 (Pura X/tablet), 4:3, 10:9 (foldable inner), 1:1 (square phone/cover/RG Cube) */
+    static final String[] PRESETS = {"21:9", "20:9", "16:10", "4:3", "10:9", "1:1"};
+    static final String[] PRESET_LABELS = {
+            "21:9 (Ultrawide phone)",
+            "20:9 (Tall phone)",
+            "16:10 (Pura X / tablet)",
+            "4:3 (Classic / tablet)",
+            "10:9 (Foldable inner)",
+            "1:1 (Square screen)"
+    };
+
+    static String presetLabel(String ratio) {
+        for (int i = 0; i < PRESETS.length; i++) if (PRESETS[i].equals(ratio)) return PRESET_LABELS[i];
+        return ratio;
+    }
+
+    static float parseAspect(String ratio) {
+        if (ratio == null) return 16f / 9f;
+        String[] wh = ratio.trim().split(":");
+        if (wh.length == 2) try {
+            int w = Integer.parseInt(wh[0]), h = Integer.parseInt(wh[1]);
+            if (w > 0 && h > 0) return w / (float) h;
+        } catch (NumberFormatException ignored) {}
+        return 16f / 9f;
+    }
 
     // Within this share of 16:9 the game's own picture is already the screen's shape: nothing is passed, the game and every code path stay as shipped
     static final double NEAR_169 = 0.04;

@@ -72,12 +72,16 @@ static flush_tex *g_ft; static size_t g_nft, g_cft; static pthread_mutex_t g_ft_
 // it instead of every registered one: DOOM Eternal registers about 13,000 and flushes from its job threads, which spent most of their time in ft_flush, one at a time
 static vksx g_ftix = {.shift = 16, .max_cells = 256};
 static uint64_t *g_ftbits;   // a flush's candidates (sized with g_ft)
+static uint64_t *g_fts;      // entries' serials in a contiguous array for O(1)-filtered serial lookups (nvn_ft_tracked)
+static uint32_t g_ftc[65536];
+static size_t ft_find(uint64_t serial) { if (!g_ftc[serial & 65535]) return g_nft; size_t i = 0; while (i < g_nft && g_fts[i] != serial) i++; return i; }
 static uint64_t ft_lo(size_t i) { return (uint64_t)(uintptr_t)g_ft[i].mem; }
 static void ft_remove(size_t i) {   // g_ft[i] leaves: the last entry takes its place
     size_t last = g_nft - 1;
+    g_ftc[g_fts[i] & 65535]--;
     vksx_remove(&g_ftix, (uint32_t)i, ft_lo(i), ft_lo(i) + g_ft[i].size);
     if (i != last) { vksx_remove(&g_ftix, (uint32_t)last, ft_lo(last), ft_lo(last) + g_ft[last].size); vksx_insert(&g_ftix, (uint32_t)i, ft_lo(last), ft_lo(last) + g_ft[last].size); }
-    g_ft[i] = g_ft[last]; g_nft = last;
+    g_ft[i] = g_ft[last]; g_fts[i] = g_fts[last]; g_nft = last;
 }
 static void ft_add(const tex_t *t) {
     // Buffer textures are views onto the pool buffer the GPU reads directly (vka_tex.c); an upload would push Age of Calamity's 1,048,576-texel R32F one through tex_desc, past the 2D size limit
@@ -86,7 +90,8 @@ static void ft_add(const tex_t *t) {
     if (!ft_on() || !t->mem || !t->pool || t->pool->vp || t->has_layout || t->d.target == NVN_TEXTURE_TARGET_BUFFER || (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) ||
         (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_COMPRESSIBLE))) return;
     pthread_mutex_lock(&g_ft_mu);
-    if (g_nft == g_cft && (!(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft)) || !(g_ftbits = realloc(g_ftbits, (g_cft + 63) / 64 * sizeof *g_ftbits)))) die("flush_tex allocation failed");
+    if (g_nft == g_cft && (!(g_ft = realloc(g_ft, (g_cft = g_cft ? 2 * g_cft : 1024) * sizeof *g_ft)) || !(g_ftbits = realloc(g_ftbits, (g_cft + 63) / 64 * sizeof *g_ftbits)) || !(g_fts = realloc(g_fts, g_cft * sizeof *g_fts)))) die("flush_tex allocation failed");
+    g_fts[g_nft] = t->serial; g_ftc[t->serial & 65535]++;
     g_ft[g_nft++] = (flush_tex){t->mem, t->L.size, *t};
     vksx_insert(&g_ftix, (uint32_t)(g_nft - 1), ft_lo(g_nft - 1), ft_lo(g_nft - 1) + t->L.size);
     pthread_mutex_unlock(&g_ft_mu);
@@ -104,7 +109,7 @@ static void ft_del(const tex_t *t) {
 int nvn_ft_tracked(uint64_t serial) {   // registered and not resolved yet: its storage holds whatever the CPU has written (nvn_tex_mirror_b2t / nvn_tex_mirror_t2t)
     if (!ft_on() || !serial) return 0;
     int r = 0; pthread_mutex_lock(&g_ft_mu);
-    for (size_t i = 0; i < g_nft; i++) if (g_ft[i].t.serial == serial) { r = 1; break; }
+    r = ft_find(serial) < g_nft;
     pthread_mutex_unlock(&g_ft_mu);
     return r;
 }

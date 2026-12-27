@@ -64,8 +64,8 @@ final class SidePanel extends FrameLayout {
 
     // The ids of the rows a rebuild gives the focus back to (restyle)
     private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
-            ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026,
-            ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
+            ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026, ID_ASPECT = 5027,
+            ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_SL_MODE = 5033, ID_SR_MODE = 5034, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -338,6 +338,7 @@ final class SidePanel extends FrameLayout {
         look(box, PanelLook.textScale(Prefs.panelText(act)), PanelLook.rowPx(size, dp));
         dev.peanuts.ui.PanelPolish.apply(box);   // the panel's segmented choices, headings, notes and buttons
         InGamePanel.laid(this, box, tab);   // what moved to the game menu (Pause, Stop, Back to the game, Button mapping); a new tab fades in
+        dev.peanuts.ui.HelpVi.attachQuickMenu(act, box);
     }
     private static void look(View v, float text, int row) {
         if (dev.peanuts.ingame.Cards.TAG.equals(v.getTag())) return;   // made at this size
@@ -458,6 +459,10 @@ final class SidePanel extends FrameLayout {
             k.toggle(0, "fast-forward", "Full speed below 60 fps", "The game keeps its normal speed at 30 or 40 fps.", Prefs.decouple(act, g), on -> { Prefs.decouple(act, g, on); Native.decoupleSet(on); });
         if (Prefs.steps(g))   // Hold 60 fps: one step a frame at the cap of 60 (Game settings has the same), live in the host
             k.toggle(0, "lock", "Hold 60 fps", "Never drops to 30 by itself. May slow down in heavy scenes.", Prefs.hold60(act, g), on -> { Prefs.hold60(act, g, on); Native.hold60Set(on); });
+        k.toggle(0, "battery", "Cool mode", "Cuts encoder spin-wait, avoids mid-pass tile splits at 30 fps, and enables ADPF power efficiency. Applies live.", Prefs.coolMode(act, g), on -> {
+            if (act instanceof GameActivity) ((GameActivity) act).setCoolMode(on);
+            else Prefs.coolMode(act, g, on);
+        });
         if (limited && Prefs.presentOnly(g)) k.note(Prefs.PRESENT_ONLY_NOTE);   // fps_limit_present: the limit paces the presents only
         if (limited && Prefs.fpsVariant(g)) k.note(Prefs.FPS_VARIANT_NOTE);     // the cap starts another version of the game (Profile.fpsVariant)
         showRate();
@@ -761,35 +766,88 @@ final class SidePanel extends FrameLayout {
     private String overlayStyle() { return dev.peanuts.overlay.HudSettings.STYLE_NAMES[dev.peanuts.overlay.HudSettings.style(act)]; }
     private String overlayLines() { return dev.peanuts.overlay.HudSettings.count(act); }
 
-    /** Picture: Fit / Stretch / Fill and the size (GameActivity.picture: live through DM_CTL, kept for this game), then the position on this screen (TouchControls) */
+    /** Picture: simplified 2-choice Fit / Fill (Fit returns cleanly to 16:9; Fill picks Screen shape where supported else live Stretch), custom Aspect ratio presets, size, and position */
     private void picture(dev.peanuts.ingame.Cards k) {
         GameActivity ga = act instanceof GameActivity ? (GameActivity) act : null;
         String g = game();
         boolean live = ga != null && ga.live();
-        boolean st = live ? ga.runStretch() : Prefs.stretch(act, g);   // what the game shows now (an env.txt line may have set it), else what the next start uses
+        int fm = live ? ga.runFitMode() : Prefs.displayMode(act, g);
         int sz = live ? ga.runPictureSize() : Prefs.pictureSize(act, g);
-        String noFill = GameSettings.noFill(act, g);   // null for a game that can fill, else the line that says why Fill is not offered
-        boolean canFill = noFill == null, fillRun = ga != null && ga.runFill();   // whether this run started with Fill
+        String noFill = GameSettings.noFill(act, g);   // null for a game with built-in aspect support
+        boolean canFill = noFill == null;
+        String startAspect = ga != null ? ga.runAspect() : Prefs.aspect(act, g);
         k.section("Picture");
-        dev.peanuts.ingame.Row[] shape = new dev.peanuts.ingame.Row[1], size = new dev.peanuts.ingame.Row[1];
-        Runnable send = () -> { if (ga != null) ga.picture(shape[0].at() == 1, PictureFit.sizeOfStep(size[0].at())); };
-        // Fill is kept at once and applies at the next start (the game's own shape number is set before its code is sealed: aspect_plan.h);
-        // Fit and Stretch after Fill clear it. One line says when this run and the stored choice differ
-        Runnable say = () -> {
-            boolean want = canFill && GameSettings.filling(act, g);
-            shape[0].sub(want != fillRun && canFill ? want ? "Restart the game to apply Fill." : "Restart the game to leave Fill." : live ? null : "From the next start");
-        };
-        String line = "Fit keeps the game's shape, Stretch fills the screen" + (canFill ? ", Fill draws the game for this screen." + (Profile.of(g).aspectUntested ? " Untested on this game." : "") : ". " + noFill);
-        shape[0] = k.choice(ID_FIT, "aspect", "Shape", line, canFill ? new String[] {"Fit", "Stretch", "Fill"} : new String[] {"Fit", "Stretch"}, canFill && GameSettings.filling(act, g) ? 2 : st ? 1 : 0, i -> {
-            if (canFill) {
-                if (i == 2) Prefs.aspect(act, g, ScreenShape.CHOICE);
-                else if (GameSettings.filling(act, g)) Prefs.aspect(act, g, null);
-                say.run();
+        dev.peanuts.ingame.Row[] shape = new dev.peanuts.ingame.Row[1], size = new dev.peanuts.ingame.Row[1], aspectRow = new dev.peanuts.ingame.Row[1];
+        float dp = getResources().getDisplayMetrics().density;
+        TextView fillNow = new TextView(act);
+        fillNow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fillNow.setTextColor(0xFFFFE082);
+        fillNow.setLineSpacing(0, 1.15f);
+        android.graphics.drawable.GradientDrawable bannerBg = new android.graphics.drawable.GradientDrawable();
+        bannerBg.setColor(0x2EFFD54F);
+        bannerBg.setStroke(Math.max(1, Math.round(dp)), 0xAAFFD54F);
+        bannerBg.setCornerRadius(8 * dp);
+        fillNow.setBackground(bannerBg);
+        fillNow.setPadding(Math.round(10 * dp), Math.round(7 * dp), Math.round(10 * dp), Math.round(7 * dp));
+        Runnable fillNote = () -> {
+            String curAsp = Prefs.aspect(act, g);
+            boolean aspDiff = !java.util.Objects.equals(curAsp, startAspect);
+            if (aspDiff) {
+                fillNow.setVisibility(VISIBLE);
+                if (curAsp == null)
+                    fillNow.setText("Đã chọn Fit (16:9 gốc). Hãy bấm Stop rồi mở lại game để khôi phục tỉ lệ chuẩn.");
+                else if (ScreenShape.CHOICE.equals(curAsp))
+                    fillNow.setText("Đã chọn Fill (tràn màn hình). Hãy bấm Stop rồi mở lại game để áp dụng. Lưu ý: menu, chữ, icon và bản đồ 2D có thể bị kéo giãn nếu chưa cài mod UI ngoài.");
+                else
+                    fillNow.setText("Đã chọn tỉ lệ " + GameSettings.aspectLabel(act, g) + ". Hãy bấm Stop rồi mở lại game để áp dụng. Lưu ý: menu, chữ, icon và bản đồ 2D có thể bị kéo giãn nếu chưa cài mod UI ngoài.");
+            } else {
+                fillNow.setVisibility(GONE);
             }
-            send.run();
+            if (shape[0] != null) shape[0].sub(aspDiff ? "Restart the game to apply." : live ? null : "From the next start");
+        };
+        boolean isFill = ScreenShape.CHOICE.equals(Prefs.aspect(act, g)) || fm == 1;
+        String line = "Fit: 16:9 chuẩn gốc, không méo chữ/menu. Fill: tràn kín màn hình." + (canFill && Profile.of(g).aspectUntested ? " Chưa kiểm thử kỹ trên game này." : "");
+        shape[0] = k.choice(ID_FIT, "aspect", "Shape", line, new String[] {"Fit", "Fill"}, isFill ? 1 : 0, i -> {
+            int curSz = PictureFit.sizeOfStep(size[0].at());
+            if (i == 0) {
+                if (ga != null) { ga.setPictureAspect(null); ga.picture(0, curSz); }
+                else { Prefs.aspect(act, g, null); Prefs.stretch(act, g, false); Prefs.crop(act, g, false); }
+            } else if (canFill) {
+                if (ga != null) ga.setPictureAspect(ScreenShape.CHOICE);
+                else { Prefs.aspect(act, g, ScreenShape.CHOICE); Prefs.stretch(act, g, false); Prefs.crop(act, g, false); }
+            } else {
+                if (ga != null) ga.picture(1, curSz);
+                else { Prefs.stretch(act, g, true); Prefs.crop(act, g, false); }
+            }
+            if (aspectRow[0] != null) aspectRow[0].value(GameSettings.aspectLabel(act, g));
+            fillNote.run();
         });
-        say.run();
-        size[0] = k.slider(ID_PICTURE, "resize", "Size", "Smaller leaves room for the on-screen controls.", PictureFit.steps(), PictureFit.stepOfSize(sz), i -> PictureFit.sizeOfStep(i) + "%", i -> send.run());
+        size[0] = k.slider(ID_PICTURE, "resize", "Size", "Smaller leaves room for the on-screen controls.", PictureFit.steps(), PictureFit.stepOfSize(sz), i -> PictureFit.sizeOfStep(i) + "%", i -> {
+            if (ga != null) ga.picture(ga.runFitMode(), PictureFit.sizeOfStep(i));
+        });
+        aspectRow[0] = k.open(ID_ASPECT, "aspect", "Aspect ratio", "Tỉ lệ khung hình (16:9, Screen shape, 21:9, 20:9, 16:10, 4:3, 10:9, 1:1). Áp dụng khi mở lại game.", GameSettings.aspectLabel(act, g), () -> {
+            java.util.List<String> as = GameSettings.aspects(Profile.of(g));
+            String[] names = new String[as.size() + 1], notes = new String[as.size() + 1];
+            names[0] = "16:9 (Default)"; notes[0] = "Chuẩn gốc, không méo chữ/menu";
+            for (int i = 0; i < as.size(); i++) {
+                String it = as.get(i);
+                if (ScreenShape.CHOICE.equals(it)) { names[i + 1] = "Screen shape"; notes[i + 1] = "Theo tỉ lệ màn máy"; }
+                else { String[] sp = split(ScreenShape.presetLabel(it)); names[i + 1] = sp[0]; notes[i + 1] = sp[1]; }
+            }
+            String cur = Prefs.aspect(act, g);
+            int at = cur == null ? 0 : Math.max(0, as.indexOf(cur) + 1);
+            dev.peanuts.ingame.Pop.choose(act, "aspect", "Aspect ratio", names, notes, at, w -> {
+                String chosen = w == 0 ? null : as.get(w - 1);
+                if (ga != null) ga.setPictureAspect(chosen);
+                else { Prefs.aspect(act, g, chosen); Prefs.stretch(act, g, false); Prefs.crop(act, g, false); }
+                shape[0].at(ScreenShape.CHOICE.equals(chosen) ? 1 : 0);
+                aspectRow[0].value(GameSettings.aspectLabel(act, g));
+                fillNote.run();
+            });
+        });
+        k.add(fillNow);
+        ((LinearLayout.LayoutParams) fillNow.getLayoutParams()).setMargins(Math.round(12 * dp), Math.round(4 * dp), Math.round(12 * dp), Math.round(6 * dp));
+        fillNote.run();
         TouchControls t = rows.touch();
         float y = t.picturePosition();
         k.choice(ID_PLACE, "place", "Position", "Where the picture sits in the free space of this screen.", new String[] {"Top", "Centre", "Bottom"}, Math.abs(y * 2 - Math.round(y * 2)) < 0.02f ? Math.round(y * 2) : -1, i -> t.setPicturePosition(i / 2f));   // -1: moved somewhere else (Arrange screens)
@@ -827,6 +885,21 @@ final class SidePanel extends FrameLayout {
             k.slider(0, "contrast", "Opacity", "How strongly the buttons cover the game.", 90, t.opacityPct() - 10, i -> i + 10 + "%", i -> t.opacityPct(i + 10));
             int lo = dev.peanuts.touch.ControllerSettings.SIZE_LO;
             k.slider(0, "resize", "Size", "All buttons at once.", dev.peanuts.touch.ControllerSettings.SIZE_HI - lo, t.sizePct() - lo, i -> i + lo + "%", i -> t.sizePct(i + lo));
+            int slMode = t.stickModeIdx(0);
+            k.choice(ID_SL_MODE, "controller", "Left stick", "Fixed, Float (at touch), or Hidden until touched.", new String[] {"Fixed", "Float", "Hidden"}, slMode, i -> { t.setStickModeIdx(0, i); restyle(ID_SL_MODE); });
+            k.slider(0, "tilt", "Left stick sensitivity", "How quickly the left stick reaches full tilt.", 40, Math.max(0, Math.min(40, (t.stickSensPct(0) - 50) / 5)), i -> (50 + i * 5) + "%", i -> t.setStickSensPct(0, 50 + i * 5));
+            k.slider(0, "aim", "Left stick anti-deadzone", "Compensates for the game's inner deadzone.", 30, Math.max(0, Math.min(30, t.stickLAdzPct())), i -> i + "%", t::setStickLAdzPct);
+            if (slMode != 0)
+                k.toggle(0, "controller", "Left stick follow (leash)", "Anchor glides gently past the edge for instant reversals.", t.stickLFollow(), t::setStickLFollow);
+            int srMode = t.stickModeIdx(1);
+            k.choice(ID_SR_MODE, "controller", "Right stick", "Swipe turns the right half into a Genshin/FPS camera pad; Hidden hides the circle completely.", new String[] {"Fixed", "Float", "Hidden", "Swipe"}, srMode, i -> { t.setStickModeIdx(1, i); restyle(ID_SR_MODE); });
+            if (srMode == 3) {
+                k.slider(0, "tilt", "Swipe sensitivity", "Camera rotation speed when swiping the right half.", 55, Math.max(0, Math.min(55, (t.swipeSensPct() - 25) / 5)), i -> (25 + i * 5) + "%", i -> t.setSwipeSensPct(25 + i * 5));
+            } else {
+                k.slider(0, "tilt", "Right stick sensitivity", "Analog right stick sensitivity.", 40, Math.max(0, Math.min(40, (t.stickSensPct(1) - 50) / 5)), i -> (50 + i * 5) + "%", i -> t.setStickSensPct(1, 50 + i * 5));
+            }
+            k.slider(0, "aim", "Camera anti-deadzone", "Compensates for the game's camera deadzone.", 35, Math.max(0, Math.min(35, t.stickRAdzPct())), i -> i + "%", t::setStickRAdzPct);
+            k.toggle(0, "touch-controls", "Touch beside the buttons", "Let taps outside buttons go to the game's touch screen.", t.beside(), t::setBeside);
             k.open(0, "edit", "Edit layout", "Move, resize and hide each button over the game.", "", t::startEditLayout);
         }
         k.toggle(0, "log", "Log over the game", "The newest lines of the game's log, for a bug report.", TouchControls.showLog(act), on -> TouchControls.showLog(act, on));

@@ -14,17 +14,21 @@ import android.view.animation.LinearInterpolator;
 public final class CrackedPeanut extends View {
     private static final long BREATH_MS = 6000;
     private final PeanutArt art = new PeanutArt();
+    private final boolean animate;
     private ValueAnimator anim;
     private float deg = 24.5f;
 
-    public CrackedPeanut(Context c) {
+    public CrackedPeanut(Context c) { this(c, true); }
+
+    public CrackedPeanut(Context c, boolean animate) {
         super(c);
-        setLayerType(LAYER_TYPE_SOFTWARE, null);   // clipPath of the halves, on every device (as PrepareCover's)
+        this.animate = animate;
+        if (animate) setLayerType(LAYER_TYPE_SOFTWARE, null);   // clipPath of the halves, on every device (as PrepareCover's); hardware-accelerated when static over SurfaceView
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     private void sync() {
-        boolean run = isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
+        boolean run = animate && isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE;
         if (!run) {
             if (anim != null) { anim.cancel(); anim = null; }
             return;

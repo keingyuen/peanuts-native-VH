@@ -93,6 +93,7 @@ public final class SettingsPage {
             likeUpstream(it.view);
             places.put(it.view, new Explained(it.title, p));
             rowIcon(it.view);
+            HelpVi.attach(a, it.view, it.title, false);
         }
         content.removeAllViews();
         pages.clear();
@@ -1013,6 +1014,7 @@ public final class SettingsPage {
         likeUpstream(row);
         places.put(row, new Explained(title, p));
         rowIcon(row);
+        HelpVi.attach(owner, row, title, false);
         watch(row);
     }
 

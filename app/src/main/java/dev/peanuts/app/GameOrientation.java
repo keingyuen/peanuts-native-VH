@@ -24,6 +24,6 @@ final class GameOrientation {
     static boolean fixedLandscape(int widthPx, int heightPx, float density) {
         if (widthPx <= 0 || heightPx <= 0 || density <= 0) return true;
         int lo = Math.min(widthPx, heightPx), hi = Math.max(widthPx, heightPx);
-        return lo / density < LARGE_SW_DP || (float)hi / lo >= NEAR_SQUARE;
+        return (float) hi / lo >= NEAR_SQUARE;   // any near-square display (foldable inner, square phone, flip cover, RG Cube) fills the screen without forced landscape letterbox
     }
 }

@@ -391,6 +391,8 @@ public final class MainActivity extends Activity {
         perf.addView(ResScale.defaultRow(this).view);   // Resolution scale's default for every game
         perf.addView(new Ui.Setting(this, "🚀", "Use fast cores", null).toggle(this, Prefs.pinThreads(this), (b, on) -> Prefs.pinThreadsDefault(this, on))
                 .value("Keeps the busiest threads off the small cores").view);
+        perf.addView(new Ui.Setting(this, "❄️", "Cool mode", null).toggle(this, Prefs.coolMode(this), (b, on) -> Prefs.coolModeDefault(this, on))
+                .value("Less heat & power (cuts encoder spin, ADPF efficiency)").view);
         perf.addView(new Ui.Setting(this, "✨", "Learn shaders while playing", null).toggle(this, dev.peanuts.PeanutsPrefs.learnShaders(this), (b, on) -> dev.peanuts.PeanutsPrefs.learnShaders(this, on))
                 .value("For all games. A game can have its own choice in the in-game menu").view);
         // the Xbox button label swap row is removed (owner 2026-11-26; Prefs.dropXboxSwap)

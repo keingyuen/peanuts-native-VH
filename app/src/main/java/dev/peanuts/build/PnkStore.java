@@ -1046,7 +1046,7 @@ public final class PnkStore {
                     applyKitToRow(row, kitDir(pnkRoot, kit.titleId), kit, true);
                     String candidate = String.join("\t", row);
                     if (parses.test(candidate)) {
-                        finalLine = candidate;
+                        finalLine = mergeApkAspectPlan(line, candidate);
                     }
                 }
             }
@@ -1069,6 +1069,32 @@ public final class PnkStore {
             out.append(line);
         }
         return out.toString();
+    }
+
+    /** Preserves APK aspect_plan entries (column 39) for build IDs absent from an overlaid .pnk kit row. */
+    private static String mergeApkAspectPlan(String apkRow, String kitRow) {
+        final int COL = 39;
+        String[] a = apkRow.split("\t", -1), k = kitRow.split("\t", -1);
+        if (a.length <= COL || a[COL].isEmpty()) return kitRow;
+        if (k.length <= COL) return kitRow;
+        if (k[COL].isEmpty()) { k[COL] = a[COL]; return String.join("\t", k); }
+        java.util.Set<String> kitBuilds = new java.util.HashSet<>();
+        for (String e : k[COL].split(";")) {
+            int sp = e.indexOf(' ');
+            if (sp > 0) kitBuilds.add(e.substring(0, sp));
+        }
+        StringBuilder merged = new StringBuilder(k[COL]);
+        boolean added = false;
+        for (String e : a[COL].split(";")) {
+            int sp = e.indexOf(' ');
+            if (sp > 0 && !kitBuilds.contains(e.substring(0, sp))) {
+                merged.append(';').append(e);
+                added = true;
+            }
+        }
+        if (!added) return kitRow;
+        k[COL] = merged.toString();
+        return String.join("\t", k);
     }
 
     private static void applyKitToRow(String[] row, File kitRoot, InstalledKit kit, boolean superseding) {

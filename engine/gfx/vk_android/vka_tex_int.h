@@ -86,6 +86,7 @@ void tf_img_untracked(vka_img *im);
 extern uint64_t g_recorded_fence;
 extern uint64_t g_img_bytes;
 extern vksm_epochs g_tmap_gen;
+extern _Atomic uint64_t g_regver, g_mapdel;
 extern _Atomic uint32_t *g_sver;
 extern _Atomic uint32_t g_tgen;
 extern _Atomic uint32_t *g_tver;

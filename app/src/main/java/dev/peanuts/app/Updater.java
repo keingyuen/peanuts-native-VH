@@ -104,12 +104,14 @@ final class Updater {
     static boolean available(Context c) { return !sources(c).isEmpty(); }
 
     static final String PEANUTS_REPO = "igawa6/peanuts-native";   // where the Peanuts app's releases are published
+    static final String PATCH_REPO = "keingyuen/peanuts-native-VH";   // Peanuts Native Enhanced (peanutspatch) releases
 
     /** The sources this app asks, in order: UpdateCheck.SOURCES in the release app, those update.txt names in a test app (none without it) */
     static List<UpdateCheck.Source> sources(Context c) {
         java.util.Map<String, String> o = override(c);
         List<UpdateCheck.Source> l = new ArrayList<>();
         if (o.isEmpty() && !BuildConfig.NX_PEANUTS_ID.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanuts")) { l.add(UpdateCheck.github(PEANUTS_REPO)); return l; }   // official APKs update the standard package; side-by-side builds need update.txt
+        if (o.isEmpty() && !BuildConfig.NX_PEANUTS_ID.isEmpty() && BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutspatch")) { l.add(UpdateCheck.github(PATCH_REPO)); return l; }   // Peanuts Native Enhanced updates from its own GitHub releases
         if (o.containsKey("repo")) l.add(UpdateCheck.github(o.get("repo")));
         if (o.containsKey("forgejo")) l.add(UpdateCheck.forgejo(o.get("forgejo")));
         if (o.containsKey("dir")) l.add(UpdateCheck.github("test/test"));   // a release in a folder (dev.peanuts.update.TestRelease)
@@ -180,7 +182,10 @@ final class Updater {
             if (b.length > MAX_LIST) throw new Failure(s.name + "'s answer is too large");
             body = new String(b, StandardCharsets.UTF_8);
         } finally { c.disconnect(); }
-        return UpdateCheck.parse(body, s);
+        List<UpdateCheck.Release> list = UpdateCheck.parse(body, s);
+        if (BuildConfig.APPLICATION_ID.equals("dev.nxnative.android.peanutspatch"))
+            list.removeIf(r -> r != null && "v1.0.1".equalsIgnoreCase(r.tag));   // legacy 0.2.0 tag: never offer as an upgrade over 0.2.3+
+        return list;
     }
 
     /**

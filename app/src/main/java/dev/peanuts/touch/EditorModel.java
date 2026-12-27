@@ -96,6 +96,7 @@ public final class EditorModel {
         int k = java.util.Arrays.asList(ControlsDoc.MODES).indexOf(c.mode);
         do k = (k + 1) % ControlsDoc.MODES.length; while (ControlsDoc.MODES[k].equals("swipe") && !c.id.equals("stick_r"));
         c.mode = ControlsDoc.MODES[k];
+        if (!"fixed".equals(c.mode)) c.shown = true;
     }
 
     /** The D-pad's other style: round becomes a cross, a cross round; nothing for another control */

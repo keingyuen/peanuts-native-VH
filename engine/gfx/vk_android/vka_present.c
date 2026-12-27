@@ -121,7 +121,7 @@ static struct { ROT_FNS(VKA_DECL) } rk;   // loaded here: the replay's table (vk
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp[2]; } g_rot;
 static int rot_rotates(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
 static int rot_quarter(VkSurfaceTransformFlagBitsKHR t) { return t == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || t == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR; }
-static int stretch_wanted(void) { return VKA_ENV("DM_VK_STRETCH", 0) != 0; }   // Game settings › Display: Stretch to screen
+static int stretch_wanted(void) { return VKA_ENV("DM_VK_STRETCH", 0); }   // Game settings › Display: 0 Fit, 1 Stretch to screen, 2 Crop to fill (zoom, no distortion)
 static int picture_size(void) { return vka_fit_size(VKA_ENV("DM_VK_PICTURE_SIZE", 100)); }   // the in-game panel's Picture size, % of the fitted (or stretched) size
 static int rot_wanted(void) { return VKA_ENV("DM_VK_PRETRANSFORM", 1) != 0; }   // live: a change makes a new swapchain (present_one)
 // rk's functions, loaded once for the rotated copy and the FSR passes: 1 = loaded
@@ -981,7 +981,19 @@ static int present_one(const pq_item *it) {
     // DM_VK_PICTURE_ASPECT=<w>:<h> (live; the launcher's Aspect ratio 4:3 sets 4:3): the picture's shape on screen when it is fitted, in place of the crop's own (a native 4:3
     // mod lays its 4:3 picture out in the game's 16:9 frame: shown at 4:3 it fills a 4:3 screen and gets side bars on a 16:9 one). Stretch still fills the screen
     int fw = cw; { const char *pa = VKA_ENV_STR("DM_VK_PICTURE_ASPECT"); int aw = 0, ah = 0; if (pa && sscanf(pa, "%d:%d", &aw, &ah) == 2 && aw > 0 && ah > 0) fw = (int)((long)ch * aw / ah); }
-    int fr[4]; vka_fit_rect(ew, eh, fw, ch, stretch_wanted(), picture_size(), g_place_x, g_place_y, fr);
+    int fm = stretch_wanted();
+    if (fm == 2 && ew > 0 && eh > 0 && cw > 0 && ch > 0 && fw > 0) {
+        // Crop to fill (Aspect Fill): uniformly zoom to fill 21:9 or square displays with zero distortion, cropping overhanging edges symmetrically
+        long long lhs = (long long)ew * ch, rhs = (long long)eh * fw;
+        if (lhs > rhs) {
+            int nch = (int)((double)fw * eh / ew + 0.5);
+            if (nch > 0 && nch < ch) { cy += (ch - nch) / 2; ch = nch; }
+        } else if (lhs < rhs) {
+            int ncw = (int)((double)cw * ((double)ew / eh) / ((double)fw / ch) + 0.5);
+            if (ncw > 0 && ncw < cw) { cx += (cw - ncw) / 2; cw = ncw; }
+        }
+    }
+    int fr[4]; vka_fit_rect(ew, eh, fw, ch, fm != 0, picture_size(), g_place_x, g_place_y, fr);
     int dx = fr[0], dy = fr[1], dw = fr[2], dh = fr[3];
     static VkFormat s_last_fmt; static VkFormatProperties s_last_fp;
     VkFormatProperties fp = {0};
